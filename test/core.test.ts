@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { layout, splitIndex } from '../src/core/layout'
+import { parseLinks } from '../src/core/links'
 import { parseMarkdown, toMarkdown } from '../src/core/markdown'
 import { createNode, findNode, moveNode, removeNode, type MNode } from '../src/core/model'
 import { project, Spring } from '../src/core/spring'
@@ -117,5 +118,23 @@ describe('spring', () => {
 
   it('projects a flick forward', () => {
     expect(project(1000)).toBeCloseTo(499, 0)
+  })
+})
+
+describe('links', () => {
+  it('leaves plain text alone', () => {
+    expect(parseLinks('그냥 글')).toEqual([{ text: '그냥 글' }])
+  })
+
+  it('finds wiki links, aliases and web addresses', () => {
+    expect(parseLinks('참고 [[노트 A]] 와 [[노트 B#제목|별칭]] https://www.example.com/x.')).toEqual([
+      { text: '참고 ' },
+      { text: '노트 A', link: { kind: 'wiki', target: '노트 A' } },
+      { text: ' 와 ' },
+      { text: '별칭', link: { kind: 'wiki', target: '노트 B#제목' } },
+      { text: ' ' },
+      { text: 'example.com/x', link: { kind: 'url', target: 'https://www.example.com/x' } },
+      { text: '.' },
+    ])
   })
 })

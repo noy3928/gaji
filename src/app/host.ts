@@ -16,6 +16,8 @@ export interface Host {
   /** Saves a document and returns its id, which may change when the title does. */
   write(id: string | null, markdown: string, title: string): Promise<string>
   remove(id: string): Promise<void>
+  /** Opens a web address or an `obsidian://` link outside the app. */
+  openExternal(url: string): void
 }
 
 interface NativeBridge {
@@ -42,6 +44,9 @@ class NativeHost implements Host {
   }
   async remove(id: string) {
     await this.bridge.postMessage({ op: 'remove', id })
+  }
+  openExternal(url: string) {
+    void this.bridge.postMessage({ op: 'openURL', url })
   }
 }
 
@@ -73,6 +78,9 @@ class BrowserHost implements Host {
   async remove(id: string) {
     localStorage.removeItem(DOC + id)
     localStorage.removeItem(MOD + id)
+  }
+  openExternal(url: string) {
+    window.open(url, '_blank', 'noopener')
   }
 }
 

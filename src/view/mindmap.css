@@ -187,6 +187,19 @@
   text-align: center;
 }
 
+.gj-link {
+  text-decoration: underline;
+  text-decoration-color: var(--gj-ink-3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: text-decoration-color 120ms ease-out;
+}
+
+.gj-link:hover {
+  text-decoration-color: currentColor;
+}
+
 .gj-label:empty::before {
   content: '아이디어';
   opacity: 0.4;
@@ -235,6 +248,73 @@
 .gj-node.selected .gj-badge {
   background: color-mix(in srgb, var(--gj-on-ink) 22%, transparent);
   color: var(--gj-on-ink);
+}
+
+/* ── "+" handle: grows a new branch from the node's outer edge ── */
+
+.gj-add {
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  width: 26px;
+  height: 26px;
+  margin-top: -13px;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 120ms ease-out;
+}
+
+.gj-node[data-side='-1'] .gj-add {
+  left: auto;
+  right: 100%;
+}
+
+.gj-add::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background:
+    linear-gradient(var(--gj-ink-2), var(--gj-ink-2)) center / 8px 1.5px no-repeat,
+    linear-gradient(var(--gj-ink-2), var(--gj-ink-2)) center / 1.5px 8px no-repeat,
+    color-mix(in srgb, var(--gj-ink) 9%, var(--gj-bg));
+  transform: scale(0.8);
+  transition: transform 140ms ease-out, background-color 120ms ease-out;
+}
+
+.gj-node[data-side='-1'] .gj-add::before {
+  left: auto;
+  right: 6px;
+}
+
+.gj-node:hover .gj-add,
+.gj-node.selected .gj-add {
+  opacity: 1;
+}
+
+.gj-node:hover .gj-add::before,
+.gj-node.selected .gj-add::before {
+  transform: none;
+}
+
+.gj-add:hover::before {
+  background:
+    linear-gradient(var(--gj-ink), var(--gj-ink)) center / 8px 1.5px no-repeat,
+    linear-gradient(var(--gj-ink), var(--gj-ink)) center / 1.5px 8px no-repeat,
+    color-mix(in srgb, var(--gj-ink) 16%, var(--gj-bg));
+}
+
+.gj-add:active::before {
+  transform: scale(0.9);
+}
+
+.gj.dragging-node .gj-add,
+.gj-node.leaving .gj-add {
+  opacity: 0;
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

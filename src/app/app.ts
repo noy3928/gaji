@@ -1,5 +1,6 @@
 import './app.css'
 import { MindMapView } from '../view/mindmap'
+import type { Link } from '../core/links'
 import type { DocMeta, Host } from './host'
 
 const WELCOME = `---
@@ -35,6 +36,8 @@ const SHORTCUTS: [string, string][] = [
   ['← ↑ ↓ →', '이동'],
   ['⌥ ↑ ↓', '순서 바꾸기'],
   ['⌘ /', '접기 · 펼치기'],
+  ['[[이름]]', '링크'],
+  ['⌘ Enter', '링크 열기'],
   ['⌫', '지우기'],
   ['⌘ Z', '되돌리기'],
   ['⌘ 0', '전체 보기'],
@@ -65,7 +68,10 @@ export class App {
     private host: Host,
   ) {
     mount.classList.add('ga')
-    this.view = new MindMapView(mount, { onChange: (markdown, title) => this.changed(markdown, title) })
+    this.view = new MindMapView(mount, {
+      onChange: (markdown, title) => this.changed(markdown, title),
+      onOpenLink: (link) => void this.follow(link),
+    })
     this.buildChrome()
 
     window.addEventListener('pagehide', () => void this.flush())
@@ -96,6 +102,20 @@ export class App {
     this.show(await this.host.read(id))
   }
 
+  /** A wiki link to another mind map opens here; any other note opens in Obsidian. */
+  private async follow(link: Link) {
+    if (link.kind === 'url') return this.host.openExternal(link.target)
+    await this.flush()
+    const name = link.target.split('#')[0].trim()
+    const docs = await this.host.list()
+    const doc = docs.find((d) => d.id === name) ?? docs.find((d) => d.title === name)
+    if (doc) {
+      if (doc.id !== this.docId) await this.open(doc.id)
+      return
+    }
+    this.host.openExternal(`obsidian://open?file=${encodeURIComponent(link.target)}`)
+  }
+
   async newDoc() {
     await this.flush()
     this.closePanels(false)
@@ -109,6 +129,14 @@ export class App {
     this.pending = null
     this.docId = null
     await this.start()
+  }
+
+  undo() {
+    this.view.undo()
+  }
+
+  redo() {
+    this.view.redo()
   }
 
   flush(): Promise<void> {

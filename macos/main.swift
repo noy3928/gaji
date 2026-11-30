@@ -136,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.makeFirstResponder(webView)
 
         NSApp.mainMenu = buildMenu()
+        applyAppearance(UserDefaults.standard.string(forKey: appearanceKey) ?? "auto")
         NSApp.activate(ignoringOtherApps: true)
         webView.load(URLRequest(url: URL(string: "gaji://app/index.html")!))
     }
@@ -175,11 +176,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             case "remove":
                 try store.remove(id)
                 replyHandler(true, nil)
+            case "openURL":
+                // Only hand web and Obsidian links to the system.
+                if let url = URL(string: body["url"] as? String ?? ""),
+                   ["http", "https", "obsidian"].contains(url.scheme?.lowercased() ?? "") {
+                    NSWorkspace.shared.open(url)
+                }
+                replyHandler(true, nil)
             default: replyHandler(nil, "unknown op \(op)")
             }
         } catch {
             replyHandler(nil, error.localizedDescription)
         }
+    }
+
+    // MARK: Appearance
+
+    private let appearanceKey = "appearance"
+    private var appearanceItems: [String: NSMenuItem] = [:]
+
+    /// "auto" follows the system; "light" and "dark" pin the whole app, page included.
+    private func applyAppearance(_ mode: String) {
+        switch mode {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+        UserDefaults.standard.set(mode, forKey: appearanceKey)
+        for (key, item) in appearanceItems { item.state = key == mode ? .on : .off }
+    }
+
+    @objc private func chooseAppearance(_ sender: NSMenuItem) {
+        applyAppearance(sender.representedObject as? String ?? "auto")
     }
 
     // MARK: Menu
@@ -212,18 +240,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         file.addItem(.separator())
         add(file, "윈도우 닫기", #selector(NSWindow.performClose(_:)), "w")
 
-        // Undo/redo are left to the page, which keeps its own history of the map.
+        // Undo/redo live in the menu so ⌘Z works under any input source; the page
+        // decides whether that means the text being typed or the map itself.
         let edit = submenu("편집")
+        add(edit, "실행 취소", #selector(undoInPage), "z", target: self)
+        add(edit, "실행 복귀", #selector(redoInPage), "Z", target: self)
+        edit.addItem(.separator())
         add(edit, "오려두기", #selector(NSText.cut(_:)), "x")
         add(edit, "복사하기", #selector(NSText.copy(_:)), "c")
         add(edit, "붙여넣기", #selector(NSText.paste(_:)), "v")
         add(edit, "전체 선택", #selector(NSText.selectAll(_:)), "a")
+
+        let view = submenu("보기")
+        for (mode, title, key) in [("auto", "시스템 설정 따르기", "0"), ("light", "라이트 모드", "1"), ("dark", "다크 모드", "2")] {
+            let item = view.addItem(withTitle: title, action: #selector(chooseAppearance(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = [.command, .option]
+            item.target = self
+            item.representedObject = mode
+            appearanceItems[mode] = item
+        }
 
         let windowMenu = submenu("윈도우")
         add(windowMenu, "최소화", #selector(NSWindow.performMiniaturize(_:)), "m")
         add(windowMenu, "확대/축소", #selector(NSWindow.performZoom(_:)))
         NSApp.windowsMenu = windowMenu
         return main
+    }
+
+    @objc private func undoInPage() {
+        webView.evaluateJavaScript("void window.gaji?.undo()")
+    }
+
+    @objc private func redoInPage() {
+        webView.evaluateJavaScript("void window.gaji?.redo()")
     }
 
     @objc private func newDocument() {

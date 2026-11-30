@@ -4,7 +4,7 @@ import { createHost } from './app/host'
 declare global {
   interface Window {
     /** Hooks the macOS shell calls from its menu bar. */
-    gaji?: { newDoc(): Promise<void>; reload(): Promise<void>; flush(): Promise<void> }
+    gaji?: { newDoc(): Promise<void>; reload(): Promise<void>; flush(): Promise<void>; undo(): void; redo(): void }
   }
 }
 
@@ -15,5 +15,7 @@ window.gaji = {
   newDoc: () => app.newDoc(),
   reload: () => app.reload(),
   flush: () => app.flush(),
+  undo: () => app.undo(),
+  redo: () => app.redo(),
 }
 void app.start()

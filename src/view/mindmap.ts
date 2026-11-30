@@ -1,5 +1,6 @@
 import './mindmap.css'
 import { layout, type Placed } from '../core/layout'
+import { parseLinks, type Link } from '../core/links'
 import { parseMarkdown, toMarkdown } from '../core/markdown'
 import {
   countDescendants,
@@ -15,6 +16,8 @@ import { project, Spring } from '../core/spring'
 
 export interface MindMapOptions {
   markdown?: string
+  /** Called when a link inside a node is followed. */
+  onOpenLink?: (link: Link) => void
   /** Called after every committed change with the serialized document. */
   onChange?: (markdown: string, title: string) => void
 }
@@ -26,6 +29,8 @@ interface Item {
   badge: HTMLElement
   path: SVGPathElement
   sig: string
+  /** What the label currently shows: 'r' + raw text, or 'p' + text rendered with links. */
+  shown: string
   w: number
   h: number
   x: Spring
@@ -54,12 +59,17 @@ type Gesture =
       started: boolean
       ids: string[]
       drop: string | null
+      /** Set when the press landed on a link: a click follows it, a drag still drags. */
+      link: Link | null
     }
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 /** One quiet hue per first-level branch: same lightness and chroma, only the hue turns. */
 const BRANCH_HUES = [28, 75, 150, 215, 262, 305, 350]
 const branchColor = (branch: number) => `oklch(0.68 0.13 ${BRANCH_HUES[branch % BRANCH_HUES.length]})`
+const SHORTCUT_KEYS: Record<string, string> = {
+  KeyZ: 'z', Slash: '/', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
+}
 const MIN_SCALE = 0.25
 const MAX_SCALE = 2.5
 const DRAG_THRESHOLD = 6
@@ -91,6 +101,7 @@ export class MindMapView {
   private gesture: Gesture | null = null
   private trail: { t: number; x: number; y: number }[] = []
   private pinchStart = 1
+  private lastPress: { id: string; t: number; x: number; y: number } | null = null
 
   private raf = 0
   private lastFrame = 0
@@ -121,7 +132,6 @@ export class MindMapView {
     this.el.addEventListener('pointermove', this.onPointerMove)
     this.el.addEventListener('pointerup', this.onPointerUp)
     this.el.addEventListener('pointercancel', this.onPointerUp)
-    this.el.addEventListener('dblclick', this.onDoubleClick)
     this.el.addEventListener('wheel', this.onWheel, { passive: false })
     this.el.addEventListener('keydown', this.onKeyDown)
     this.el.addEventListener('beforeinput', this.onBeforeInput)
@@ -207,12 +217,15 @@ export class MindMapView {
     return this.vs.target
   }
 
+  /** While text is being typed, undo belongs to the text; otherwise it steps the map back. */
   undo() {
-    this.timeTravel(this.undoStack, this.redoStack)
+    if (this.mode === 'editing') document.execCommand('undo')
+    else this.timeTravel(this.undoStack, this.redoStack)
   }
 
   redo() {
-    this.timeTravel(this.redoStack, this.undoStack)
+    if (this.mode === 'editing') document.execCommand('redo')
+    else this.timeTravel(this.redoStack, this.undoStack)
   }
 
   destroy() {
@@ -239,19 +252,44 @@ export class MindMapView {
     label.textContent = node.text
     const badge = document.createElement('b')
     badge.className = 'gj-badge'
-    el.append(dot, label, badge)
+    const add = document.createElement('span')
+    add.className = 'gj-add'
+    add.title = '가지 추가 (Tab)'
+    el.append(dot, label, badge, add)
     this.nodes.append(el)
     const path = document.createElementNS(SVG_NS, 'path')
     this.edges.append(path)
     const item: Item = {
       node, el, label, badge, path,
-      sig: '', w: 0, h: 0,
+      sig: '', shown: 'r' + node.text, w: 0, h: 0,
       x: new Spring(0), y: new Spring(0), o: new Spring(0, 0.005),
       placed: { id: node.id, x: 0, y: 0, w: 0, h: 0, side: 0, depth: 0, branch: -1, parent: null },
       fresh: true, leaving: false, held: false, damping: 1,
     }
     this.items.set(node.id, item)
     return item
+  }
+
+  private renderLabel(it: Item, raw: boolean) {
+    const shown = (raw ? 'r' : 'p') + it.node.text
+    if (shown === it.shown && (raw || it.label.childNodes.length)) return
+    it.shown = shown
+    const segments = raw ? [] : parseLinks(it.node.text)
+    if (!segments.some((seg) => seg.link)) {
+      it.label.textContent = it.node.text
+      return
+    }
+    it.label.replaceChildren(
+      ...segments.map((seg) => {
+        if (!seg.link) return document.createTextNode(seg.text)
+        const span = document.createElement('span')
+        span.className = 'gj-link'
+        span.dataset.kind = seg.link.kind
+        span.dataset.target = seg.link.target
+        span.textContent = seg.text
+        return span
+      }),
+    )
   }
 
   private dispose(it: Item) {
@@ -271,10 +309,11 @@ export class MindMapView {
         it.el.classList.remove('leaving')
       }
       const editingThis = this.mode === 'editing' && node.id === this.selectedId
-      if (!editingThis && it.label.textContent !== node.text) it.label.textContent = node.text
+      // The selected node shows its source text (`[[Note]]`); every other node shows links rendered.
+      if (!editingThis) this.renderLabel(it, node.id === this.selectedId)
       const hidden = node.collapsed ? countDescendants(node) : 0
       const level = String(Math.min(depth, 2))
-      const sig = `${level}|${hidden}|${editingThis ? it.label.textContent : node.text}`
+      const sig = `${level}|${hidden}|${editingThis ? 'e' + it.label.textContent : it.shown}`
       if (sig !== it.sig) {
         it.sig = sig
         it.el.dataset.depth = level
@@ -297,9 +336,10 @@ export class MindMapView {
       it.el.style.setProperty('--gj-branch', color)
       it.path.style.setProperty('--gj-branch', color)
       if (it.fresh) {
-        // New nodes grow out of their parent, so it is obvious where they came from.
+        // New nodes grow out of the parent's outer edge — the exact point their line
+        // leaves from — so the line starts at zero length and simply extends.
         const from = (p.parent && this.items.get(p.parent)) || null
-        it.x.set(from ? from.x.value : p.x)
+        it.x.set(from ? from.x.value + p.side * (from.w / 2 + p.w / 2) : p.x)
         it.y.set(from ? from.y.value : p.y)
         it.o.set(0)
         it.fresh = false
@@ -331,12 +371,17 @@ export class MindMapView {
       while (pid && !visible.has(pid)) pid = this.items.get(pid)?.placed.parent ?? null
       const home = pid ? this.placed.get(pid) : null
       if (home && !jump) {
-        it.x.target = home.x
+        // …retracting into the same edge point they grew from.
+        const side = it.placed.side || (it.placed.x >= home.x ? 1 : -1)
+        it.x.target = home.x + side * (home.w / 2 + it.w / 2)
         it.y.target = home.y
       }
       it.o.target = 0
     }
     this.markTrail()
+    // Paint the starting state now: a new node must never show for a frame at the
+    // world origin (on top of the root) before the animation loop first runs.
+    this.draw()
     this.kick()
   }
 
@@ -525,6 +570,13 @@ export class MindMapView {
     this.trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }]
 
     if (id && this.items.has(id) && !this.items.get(id)!.leaving) {
+      if (target.closest('.gj-add')) {
+        // The mouse way to grow a branch: same as pressing Tab on this node.
+        e.preventDefault()
+        this.select(id)
+        this.addChild()
+        return
+      }
       if (this.mode === 'editing' && id === this.selectedId) return // let the caret follow the click
       e.preventDefault()
       if (target.closest('.gj-badge') || e.altKey) {
@@ -532,15 +584,29 @@ export class MindMapView {
         this.toggleCollapse(id)
         return
       }
-      this.select(id)
-      if (id !== this.root.id) {
-        this.gesture = { kind: 'node', pointerId: e.pointerId, id, x0: e.clientX, y0: e.clientY, started: false, ids: [], drop: null }
+      // A second press on the same node within a moment is a double-click: put the
+      // caret in it. (Detected here because a captured pointer retargets `dblclick`
+      // to the canvas, so that event never names the node.)
+      const prev = this.lastPress
+      this.lastPress = { id, t: e.timeStamp, x: e.clientX, y: e.clientY }
+      if (prev && prev.id === id && e.timeStamp - prev.t < 450 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 6) {
+        this.lastPress = null
+        this.select(id)
+        this.beginEdit('end')
+        return
+      }
+      const linkEl = id === this.selectedId ? null : target.closest<HTMLElement>('.gj-link')
+      const link = linkEl ? ({ kind: linkEl.dataset.kind, target: linkEl.dataset.target } as Link) : null
+      if (!link) this.select(id)
+      if (link || id !== this.root.id) {
+        this.gesture = { kind: 'node', pointerId: e.pointerId, id, x0: e.clientX, y0: e.clientY, started: false, ids: [], drop: null, link }
         this.el.setPointerCapture(e.pointerId)
       }
       return
     }
 
     e.preventDefault()
+    this.lastPress = null
     this.commitEdit()
     this.grabView()
     this.gesture = { kind: 'pan', pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, vx0: this.vx.value, vy0: this.vy.value, moved: false }
@@ -566,8 +632,9 @@ export class MindMapView {
     }
 
     if (!g.started) {
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return
+      if (g.id === this.root.id || Math.hypot(dx, dy) < DRAG_THRESHOLD) return
       g.started = true
+      if (g.link) this.select(g.id)
       g.ids = subtreeIds(findNode(this.root, g.id)!).filter((id) => this.items.has(id))
       for (const id of g.ids) {
         const it = this.items.get(id)!
@@ -613,7 +680,10 @@ export class MindMapView {
       return
     }
 
-    if (!g.started) return
+    if (!g.started) {
+      if (g.link && e.type === 'pointerup') this.opts.onOpenLink?.(g.link)
+      return
+    }
     const s = this.vs.value
     for (const id of g.ids) {
       const it = this.items.get(id)
@@ -696,14 +766,6 @@ export class MindMapView {
     this.mutate(() => moveNode(this.root, id, parent.id, index))
   }
 
-  private onDoubleClick = (e: MouseEvent) => {
-    const id = (e.target as HTMLElement).closest<HTMLElement>('.gj-node')?.dataset.id
-    if (!id || (e.target as HTMLElement).closest('.gj-badge')) return
-    if (this.mode === 'editing' && id === this.selectedId) return
-    this.select(id)
-    this.beginEdit('end')
-  }
-
   // ───────────────────────── selection & editing ─────────────────────────
 
   private select(id: string | null) {
@@ -717,7 +779,7 @@ export class MindMapView {
       }
     }
     this.selectedId = id
-    this.markTrail()
+    this.sync() // labels switch between rendered links and source text
     if (!id) {
       ;(document.activeElement as HTMLElement | null)?.blur?.()
       this.el.focus({ preventScroll: true })
@@ -978,8 +1040,16 @@ export class MindMapView {
     }
 
     if (mod) {
-      const key = e.key.toLowerCase()
-      if (key === 'z') (e.shiftKey ? this.redo() : this.undo(), e.preventDefault())
+      // Match the physical key, not the character: under a Korean input source
+      // ⌘Z arrives as "ㅋ", which is how undo used to silently do nothing.
+      const key = SHORTCUT_KEYS[e.code] ?? e.key.toLowerCase()
+      if (key === 'enter') {
+        // ⌘Enter follows the first link in the selected node.
+        const node = this.selectedId ? findNode(this.root, this.selectedId) : null
+        const link = node && parseLinks(node.text).find((seg) => seg.link)?.link
+        if (link) this.opts.onOpenLink?.(link)
+        e.preventDefault()
+      } else if (key === 'z') (e.shiftKey ? this.redo() : this.undo(), e.preventDefault())
       else if (key === '/') (this.selectedId && this.toggleCollapse(this.selectedId), e.preventDefault())
       else if (key === '0') (this.fit(), e.preventDefault())
       else if (key === '=' || key === '+') (this.zoomBy(1.25), e.preventDefault())
