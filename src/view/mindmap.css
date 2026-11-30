@@ -1,0 +1,244 @@
+.gj {
+  --gj-bg: #f7f7f5;
+  --gj-ink: #1d1d1f;
+  --gj-ink-2: rgba(29, 29, 31, 0.56);
+  --gj-ink-3: rgba(29, 29, 31, 0.3);
+  --gj-fill-1: rgba(29, 29, 31, 0.05);
+  --gj-fill-2: rgba(29, 29, 31, 0.09);
+  --gj-fill-3: rgba(29, 29, 31, 0.14);
+  --gj-on-ink: #ffffff;
+  --gj-edge-opacity: 0.2;
+
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  outline: none;
+  background: var(--gj-bg);
+  color: var(--gj-ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Apple SD Gothic Neo', system-ui, sans-serif;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .gj {
+    --gj-bg: #161617;
+    --gj-ink: #f5f5f7;
+    --gj-ink-2: rgba(245, 245, 247, 0.6);
+    --gj-ink-3: rgba(245, 245, 247, 0.32);
+    --gj-fill-1: rgba(245, 245, 247, 0.07);
+    --gj-fill-2: rgba(245, 245, 247, 0.12);
+    --gj-fill-3: rgba(245, 245, 247, 0.18);
+    --gj-on-ink: #161617;
+    --gj-edge-opacity: 0.26;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .gj {
+    --gj-fill-1: rgba(128, 128, 128, 0.22);
+    --gj-fill-2: rgba(128, 128, 128, 0.32);
+    --gj-edge-opacity: 0.7;
+  }
+}
+
+.gj.panning {
+  cursor: grabbing;
+}
+
+.gj-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.gj-edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.gj-edges path {
+  fill: none;
+  stroke: var(--gj-ink);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-opacity: var(--gj-edge-opacity);
+  transition: stroke 160ms ease-out, stroke-opacity 160ms ease-out;
+}
+
+.gj-edges path.trail {
+  stroke: var(--gj-branch, var(--gj-ink));
+  stroke-opacity: 1;
+}
+
+/* The only standing colour: one small dot per main branch. */
+.gj-dot {
+  display: none;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gj-branch, var(--gj-ink-3));
+}
+
+.gj-node[data-depth='1'] .gj-dot {
+  display: block;
+}
+
+/* ── nodes: tone, never shadow or outline ── */
+
+.gj-node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  box-sizing: border-box;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--gj-ink);
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.gj-node[data-depth='1'] {
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--gj-fill-1);
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+
+.gj-node[data-depth='0'] {
+  padding: 13px 22px;
+  border-radius: 14px;
+  background: var(--gj-fill-2);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.022em;
+}
+
+.gj-node:hover {
+  background: var(--gj-fill-1);
+}
+.gj-node[data-depth='1']:hover {
+  background: var(--gj-fill-2);
+}
+.gj-node[data-depth='0']:hover {
+  background: var(--gj-fill-3);
+}
+
+.gj-node.selected,
+.gj-node.selected:hover {
+  background: var(--gj-ink);
+  color: var(--gj-on-ink);
+}
+
+.gj-node.drop,
+.gj-node.drop:hover {
+  background: var(--gj-fill-3);
+}
+
+.gj-node.dragging {
+  z-index: 2;
+  pointer-events: none;
+}
+
+.gj-node.leaving {
+  pointer-events: none;
+}
+
+.gj-node[data-side='-1'] {
+  flex-direction: row-reverse;
+}
+
+.gj-label {
+  display: block;
+  min-width: 1px;
+  max-width: 280px;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  caret-color: transparent;
+  cursor: default;
+}
+
+.gj-node[data-depth='0'] .gj-label {
+  max-width: 340px;
+  text-align: center;
+}
+
+.gj-label:empty::before {
+  content: '아이디어';
+  opacity: 0.4;
+}
+
+.gj-node[data-depth='0'] .gj-label:empty::before {
+  content: '주제';
+}
+
+.gj-label::selection {
+  background: transparent;
+}
+
+.gj-node.editing .gj-label {
+  caret-color: currentColor;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.gj-node.editing .gj-label::selection {
+  background: color-mix(in srgb, var(--gj-on-ink) 28%, transparent);
+}
+
+.gj-badge {
+  display: none;
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: var(--gj-fill-2);
+  color: var(--gj-ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.gj-badge:not(:empty) {
+  display: block;
+}
+
+.gj-node.selected .gj-badge {
+  background: color-mix(in srgb, var(--gj-on-ink) 22%, transparent);
+  color: var(--gj-on-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gj-node {
+    transition: none;
+  }
+}

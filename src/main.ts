@@ -1,0 +1,19 @@
+import { App } from './app/app'
+import { createHost } from './app/host'
+
+declare global {
+  interface Window {
+    /** Hooks the macOS shell calls from its menu bar. */
+    gaji?: { newDoc(): Promise<void>; reload(): Promise<void>; flush(): Promise<void> }
+  }
+}
+
+const host = createHost()
+document.documentElement.classList.toggle('native', host.native)
+const app = new App(document.getElementById('app')!, host)
+window.gaji = {
+  newDoc: () => app.newDoc(),
+  reload: () => app.reload(),
+  flush: () => app.flush(),
+}
+void app.start()

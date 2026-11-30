@@ -1,0 +1,1029 @@
+import './mindmap.css'
+import { layout, type Placed } from '../core/layout'
+import { parseMarkdown, toMarkdown } from '../core/markdown'
+import {
+  countDescendants,
+  createNode,
+  findNode,
+  findParent,
+  moveNode,
+  removeNode,
+  subtreeIds,
+  type MNode,
+} from '../core/model'
+import { project, Spring } from '../core/spring'
+
+export interface MindMapOptions {
+  markdown?: string
+  /** Called after every committed change with the serialized document. */
+  onChange?: (markdown: string, title: string) => void
+}
+
+interface Item {
+  node: MNode
+  el: HTMLDivElement
+  label: HTMLSpanElement
+  badge: HTMLElement
+  path: SVGPathElement
+  sig: string
+  w: number
+  h: number
+  x: Spring
+  y: Spring
+  o: Spring
+  placed: Placed
+  fresh: boolean
+  leaving: boolean
+  held: boolean
+  damping: number
+}
+
+interface Snapshot {
+  tree: string
+  selected: string | null
+}
+
+type Gesture =
+  | { kind: 'pan'; pointerId: number; x0: number; y0: number; vx0: number; vy0: number; moved: boolean }
+  | {
+      kind: 'node'
+      pointerId: number
+      id: string
+      x0: number
+      y0: number
+      started: boolean
+      ids: string[]
+      drop: string | null
+    }
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+/** One quiet hue per first-level branch: same lightness and chroma, only the hue turns. */
+const BRANCH_HUES = [28, 75, 150, 215, 262, 305, 350]
+const branchColor = (branch: number) => `oklch(0.68 0.13 ${BRANCH_HUES[branch % BRANCH_HUES.length]})`
+const MIN_SCALE = 0.25
+const MAX_SCALE = 2.5
+const DRAG_THRESHOLD = 6
+const oneLine = (s: string | null) => (s ?? '').replace(/\s*\n\s*/g, ' ').trim()
+
+export class MindMapView {
+  readonly el: HTMLDivElement
+  private world: HTMLDivElement
+  private edges: SVGSVGElement
+  private nodes: HTMLDivElement
+
+  private root: MNode = createNode('')
+  private items = new Map<string, Item>()
+  private placed = new Map<string, Placed>()
+  private selectedId: string | null = null
+
+  private mode: 'armed' | 'editing' = 'armed'
+  private editOriginal = ''
+  private editIsNew = false
+
+  private undoStack: Snapshot[] = []
+  private redoStack: Snapshot[] = []
+
+  private vx = new Spring(0)
+  private vy = new Spring(0)
+  private vs = new Spring(1, 0.0005)
+  private viewResponse = 0.45
+
+  private gesture: Gesture | null = null
+  private trail: { t: number; x: number; y: number }[] = []
+  private pinchStart = 1
+
+  private raf = 0
+  private lastFrame = 0
+  private width = 0
+  private height = 0
+  private fitted = false
+  private reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+  private resizeObserver: ResizeObserver
+
+  constructor(
+    container: HTMLElement,
+    private opts: MindMapOptions = {},
+  ) {
+    this.el = document.createElement('div')
+    this.el.className = 'gj'
+    this.el.tabIndex = -1
+    this.world = document.createElement('div')
+    this.world.className = 'gj-world'
+    this.edges = document.createElementNS(SVG_NS, 'svg')
+    this.edges.classList.add('gj-edges')
+    this.nodes = document.createElement('div')
+    this.nodes.className = 'gj-nodes'
+    this.world.append(this.edges, this.nodes)
+    this.el.append(this.world)
+    container.append(this.el)
+
+    this.el.addEventListener('pointerdown', this.onPointerDown)
+    this.el.addEventListener('pointermove', this.onPointerMove)
+    this.el.addEventListener('pointerup', this.onPointerUp)
+    this.el.addEventListener('pointercancel', this.onPointerUp)
+    this.el.addEventListener('dblclick', this.onDoubleClick)
+    this.el.addEventListener('wheel', this.onWheel, { passive: false })
+    this.el.addEventListener('keydown', this.onKeyDown)
+    this.el.addEventListener('beforeinput', this.onBeforeInput)
+    this.el.addEventListener('compositionstart', this.onCompositionStart)
+    this.el.addEventListener('input', this.onInput)
+    this.el.addEventListener('focusout', this.onFocusOut)
+    // Typing near the edge must never scroll the canvas itself.
+    this.el.addEventListener('scroll', () => this.el.scrollTo(0, 0))
+    // Safari / WKWebView report trackpad pinches as gesture events.
+    this.el.addEventListener('gesturestart', this.onGestureStart as EventListener)
+    this.el.addEventListener('gesturechange', this.onGestureChange as EventListener)
+
+    this.resizeObserver = new ResizeObserver(() => this.onResize())
+    this.resizeObserver.observe(this.el)
+    this.width = this.el.clientWidth
+    this.height = this.el.clientHeight
+
+    this.setMarkdown(opts.markdown ?? '# \n')
+  }
+
+  // ───────────────────────── public API ─────────────────────────
+
+  setMarkdown(markdown: string) {
+    this.mode = 'armed'
+    this.editIsNew = false
+    this.root = parseMarkdown(markdown)
+    for (const it of this.items.values()) this.dispose(it)
+    this.items.clear()
+    this.undoStack = []
+    this.redoStack = []
+    this.selectedId = null
+    this.sync(true)
+    this.fitted = this.width > 0
+    this.fit(false)
+    this.select(this.root.id)
+  }
+
+  getMarkdown() {
+    return toMarkdown(this.root)
+  }
+
+  get title() {
+    return this.root.text
+  }
+
+  focus() {
+    this.select(this.selectedId ?? this.root.id)
+  }
+
+  /** Select the root and put the caret in it — used for brand-new maps. */
+  editRoot() {
+    this.select(this.root.id)
+    this.beginEdit('end')
+  }
+
+  fit(animated = true) {
+    if (!this.width || !this.height) return
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity
+    for (const p of this.placed.values()) {
+      l = Math.min(l, p.x - p.w / 2)
+      r = Math.max(r, p.x + p.w / 2)
+      t = Math.min(t, p.y - p.h / 2)
+      b = Math.max(b, p.y + p.h / 2)
+    }
+    if (!isFinite(l)) return
+    const pad = 96
+    const s = Math.max(
+      MIN_SCALE,
+      Math.min(1, (this.width - pad * 2) / Math.max(1, r - l), (this.height - pad * 2) / Math.max(1, b - t)),
+    )
+    this.moveView(this.width / 2 - ((l + r) / 2) * s, this.height / 2 - ((t + b) / 2) * s, s, animated)
+  }
+
+  zoomBy(factor: number) {
+    const s = clamp(this.vs.target * factor, MIN_SCALE, MAX_SCALE)
+    const cx = this.width / 2
+    const cy = this.height / 2
+    const k = s / this.vs.target
+    this.moveView(cx - (cx - this.vx.target) * k, cy - (cy - this.vy.target) * k, s, true)
+  }
+
+  get scale() {
+    return this.vs.target
+  }
+
+  undo() {
+    this.timeTravel(this.undoStack, this.redoStack)
+  }
+
+  redo() {
+    this.timeTravel(this.redoStack, this.undoStack)
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.raf)
+    this.resizeObserver.disconnect()
+    this.el.remove()
+  }
+
+  // ───────────────────────── tree → screen ─────────────────────────
+
+  private get animated() {
+    return !this.reduced.matches
+  }
+
+  private createItem(node: MNode): Item {
+    const el = document.createElement('div')
+    el.className = 'gj-node'
+    el.dataset.id = node.id
+    const dot = document.createElement('i')
+    dot.className = 'gj-dot'
+    const label = document.createElement('span')
+    label.className = 'gj-label'
+    label.spellcheck = false
+    label.textContent = node.text
+    const badge = document.createElement('b')
+    badge.className = 'gj-badge'
+    el.append(dot, label, badge)
+    this.nodes.append(el)
+    const path = document.createElementNS(SVG_NS, 'path')
+    this.edges.append(path)
+    const item: Item = {
+      node, el, label, badge, path,
+      sig: '', w: 0, h: 0,
+      x: new Spring(0), y: new Spring(0), o: new Spring(0, 0.005),
+      placed: { id: node.id, x: 0, y: 0, w: 0, h: 0, side: 0, depth: 0, branch: -1, parent: null },
+      fresh: true, leaving: false, held: false, damping: 1,
+    }
+    this.items.set(node.id, item)
+    return item
+  }
+
+  private dispose(it: Item) {
+    it.el.remove()
+    it.path.remove()
+  }
+
+  /** Reconciles DOM items with the tree and retargets every spring. */
+  private sync(immediate = false) {
+    const visible = new Set<string>()
+    const walk = (node: MNode, depth: number) => {
+      visible.add(node.id)
+      const it = this.items.get(node.id) ?? this.createItem(node)
+      it.node = node
+      if (it.leaving) {
+        it.leaving = false
+        it.el.classList.remove('leaving')
+      }
+      const editingThis = this.mode === 'editing' && node.id === this.selectedId
+      if (!editingThis && it.label.textContent !== node.text) it.label.textContent = node.text
+      const hidden = node.collapsed ? countDescendants(node) : 0
+      const level = String(Math.min(depth, 2))
+      const sig = `${level}|${hidden}|${editingThis ? it.label.textContent : node.text}`
+      if (sig !== it.sig) {
+        it.sig = sig
+        it.el.dataset.depth = level
+        it.badge.textContent = hidden ? String(hidden) : ''
+        it.w = it.el.offsetWidth
+        it.h = it.el.offsetHeight
+      }
+      if (!node.collapsed) node.children.forEach((c) => walk(c, depth + 1))
+    }
+    walk(this.root, 0)
+
+    this.placed = layout(this.root, (id) => this.items.get(id)!)
+    const jump = immediate || !this.animated
+
+    for (const p of this.placed.values()) {
+      const it = this.items.get(p.id)!
+      it.placed = p
+      it.el.dataset.side = String(p.side)
+      const color = p.branch < 0 ? '' : branchColor(p.branch)
+      it.el.style.setProperty('--gj-branch', color)
+      it.path.style.setProperty('--gj-branch', color)
+      if (it.fresh) {
+        // New nodes grow out of their parent, so it is obvious where they came from.
+        const from = (p.parent && this.items.get(p.parent)) || null
+        it.x.set(from ? from.x.value : p.x)
+        it.y.set(from ? from.y.value : p.y)
+        it.o.set(0)
+        it.fresh = false
+      }
+      it.x.target = p.x
+      it.y.target = p.y
+      it.o.target = 1
+      if (jump) {
+        it.x.set(p.x)
+        it.y.set(p.y)
+        if (immediate) it.o.set(1)
+      }
+    }
+
+    for (const [id, it] of this.items) {
+      if (visible.has(id)) continue
+      if (immediate) {
+        this.dispose(it)
+        this.items.delete(id)
+        continue
+      }
+      if (it.leaving) continue
+      // …and leave the way they arrived: back into the nearest surviving ancestor.
+      it.leaving = true
+      it.el.classList.remove('selected', 'editing')
+      it.el.classList.add('leaving')
+      it.label.removeAttribute('contenteditable')
+      let pid = it.placed.parent
+      while (pid && !visible.has(pid)) pid = this.items.get(pid)?.placed.parent ?? null
+      const home = pid ? this.placed.get(pid) : null
+      if (home && !jump) {
+        it.x.target = home.x
+        it.y.target = home.y
+      }
+      it.o.target = 0
+    }
+    this.markTrail()
+    this.kick()
+  }
+
+  /** Colour appears on the lines only along the path from the root to the selection. */
+  private markTrail() {
+    const trail = new Set<string>()
+    for (let id = this.selectedId; id; id = this.placed.get(id)?.parent ?? null) trail.add(id)
+    for (const [id, it] of this.items) it.path.classList.toggle('trail', trail.has(id) && !it.leaving)
+  }
+
+  private kick() {
+    if (this.raf) return
+    this.lastFrame = performance.now()
+    this.raf = requestAnimationFrame(this.frame)
+  }
+
+  private frame = (now: number) => {
+    const dt = Math.min(0.032, Math.max(0.001, (now - this.lastFrame) / 1000))
+    this.lastFrame = now
+    let moving = false
+
+    for (const [id, it] of this.items) {
+      if (it.held) continue
+      const a = it.x.step(dt, 0.4, it.damping)
+      const b = it.y.step(dt, 0.4, it.damping)
+      const c = it.o.step(dt, 0.28, 1)
+      if (!a && !b) it.damping = 1
+      if (a || b || c) moving = true
+      else if (it.leaving) {
+        this.dispose(it)
+        this.items.delete(id)
+      }
+    }
+    const v1 = this.vx.step(dt, this.viewResponse, 1)
+    const v2 = this.vy.step(dt, this.viewResponse, 1)
+    const v3 = this.vs.step(dt, this.viewResponse, 1)
+    moving ||= v1 || v2 || v3
+
+    this.draw()
+    this.raf = moving ? requestAnimationFrame(this.frame) : 0
+  }
+
+  private draw() {
+    this.world.style.transform = `translate(${this.vx.value}px, ${this.vy.value}px) scale(${this.vs.value})`
+    for (const it of this.items.values()) {
+      const settle = it.x.resting && it.y.resting && !it.held
+      const left = it.x.value - it.w / 2
+      const top = it.y.value - it.h / 2
+      it.el.style.transform = `translate(${settle ? Math.round(left) : left}px, ${settle ? Math.round(top) : top}px)`
+      it.el.style.opacity = String(it.o.value)
+      const parent = it.placed.parent ? this.items.get(it.placed.parent) : null
+      if (!parent) {
+        it.path.removeAttribute('d')
+        continue
+      }
+      it.path.setAttribute('d', this.linkPath(it, parent))
+      it.path.style.opacity = String(it.o.value * Math.min(1, parent.o.value))
+    }
+  }
+
+  private linkPath(it: Item, parent: Item) {
+    const side = it.placed.side || 1
+    const x1 = parent.x.value + (side * parent.w) / 2
+    const y1 = parent.y.value
+    const x2 = it.x.value - (side * it.w) / 2
+    const y2 = it.y.value
+    const mx = (x1 + x2) / 2
+    return `M${x1},${y1}C${mx},${y1} ${mx},${y2} ${x2},${y2}`
+  }
+
+  // ───────────────────────── view (pan / zoom) ─────────────────────────
+
+  private moveView(x: number, y: number, s: number, animated: boolean) {
+    if (animated && this.animated) {
+      this.viewResponse = 0.45
+      this.vx.target = x
+      this.vy.target = y
+      this.vs.target = s
+    } else {
+      this.vx.set(x)
+      this.vy.set(y)
+      this.vs.set(s)
+    }
+    this.kick()
+  }
+
+  /** Stop any view animation where it is, so a new gesture starts from the live value. */
+  private grabView() {
+    this.vx.set(this.vx.value)
+    this.vy.set(this.vy.value)
+    this.vs.set(this.vs.value)
+  }
+
+  private zoomAt(clientX: number, clientY: number, scale: number) {
+    const rect = this.el.getBoundingClientRect()
+    const px = clientX - rect.left
+    const py = clientY - rect.top
+    const s = clamp(scale, MIN_SCALE, MAX_SCALE)
+    const k = s / this.vs.value
+    this.vx.set(px - (px - this.vx.value) * k)
+    this.vy.set(py - (py - this.vy.value) * k)
+    this.vs.set(s)
+    this.kick()
+  }
+
+  /** Pan just enough to bring a node into view. */
+  private reveal(id: string) {
+    const p = this.placed.get(id)
+    if (!p || !this.width) return
+    const s = this.vs.target
+    const margin = 72
+    const l = this.vx.target + (p.x - p.w / 2) * s
+    const r = this.vx.target + (p.x + p.w / 2) * s
+    const t = this.vy.target + (p.y - p.h / 2) * s
+    const b = this.vy.target + (p.y + p.h / 2) * s
+    let dx = 0
+    let dy = 0
+    if (l < margin) dx = margin - l
+    else if (r > this.width - margin) dx = this.width - margin - r
+    if (t < margin) dy = margin - t
+    else if (b > this.height - margin) dy = this.height - margin - b
+    if (dx || dy) this.moveView(this.vx.target + dx, this.vy.target + dy, s, true)
+  }
+
+  private onResize() {
+    const w = this.el.clientWidth
+    const h = this.el.clientHeight
+    if (!w || !h) return
+    if (!this.fitted) {
+      this.width = w
+      this.height = h
+      this.fitted = true
+      this.fit(false)
+      return
+    }
+    // Keep the map anchored to the centre of the window.
+    const dx = (w - this.width) / 2
+    const dy = (h - this.height) / 2
+    this.width = w
+    this.height = h
+    this.vx.value += dx
+    this.vx.target += dx
+    this.vy.value += dy
+    this.vy.target += dy
+    this.kick()
+  }
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault()
+    this.grabView()
+    if (e.ctrlKey || e.metaKey) {
+      this.zoomAt(e.clientX, e.clientY, this.vs.value * Math.exp(-e.deltaY * 0.01))
+    } else {
+      this.vx.set(this.vx.value - e.deltaX)
+      this.vy.set(this.vy.value - e.deltaY)
+      this.kick()
+    }
+  }
+
+  private onGestureStart = (e: Event) => {
+    e.preventDefault()
+    this.grabView()
+    this.pinchStart = this.vs.value
+  }
+
+  private onGestureChange = (e: Event & { scale: number; clientX: number; clientY: number }) => {
+    e.preventDefault()
+    this.zoomAt(e.clientX, e.clientY, this.pinchStart * e.scale)
+  }
+
+  // ───────────────────────── pointer ─────────────────────────
+
+  private toWorld(clientX: number, clientY: number) {
+    const rect = this.el.getBoundingClientRect()
+    return {
+      x: (clientX - rect.left - this.vx.value) / this.vs.value,
+      y: (clientY - rect.top - this.vy.value) / this.vs.value,
+    }
+  }
+
+  private onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || this.gesture) return
+    const target = e.target as HTMLElement
+    const nodeEl = target.closest<HTMLElement>('.gj-node')
+    const id = nodeEl?.dataset.id
+    this.trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }]
+
+    if (id && this.items.has(id) && !this.items.get(id)!.leaving) {
+      if (this.mode === 'editing' && id === this.selectedId) return // let the caret follow the click
+      e.preventDefault()
+      if (target.closest('.gj-badge') || e.altKey) {
+        this.select(id)
+        this.toggleCollapse(id)
+        return
+      }
+      this.select(id)
+      if (id !== this.root.id) {
+        this.gesture = { kind: 'node', pointerId: e.pointerId, id, x0: e.clientX, y0: e.clientY, started: false, ids: [], drop: null }
+        this.el.setPointerCapture(e.pointerId)
+      }
+      return
+    }
+
+    e.preventDefault()
+    this.commitEdit()
+    this.grabView()
+    this.gesture = { kind: 'pan', pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, vx0: this.vx.value, vy0: this.vy.value, moved: false }
+    this.el.setPointerCapture(e.pointerId)
+  }
+
+  private onPointerMove = (e: PointerEvent) => {
+    const g = this.gesture
+    if (!g || g.pointerId !== e.pointerId) return
+    this.trail.push({ t: e.timeStamp, x: e.clientX, y: e.clientY })
+    if (this.trail.length > 8) this.trail.shift()
+    const dx = e.clientX - g.x0
+    const dy = e.clientY - g.y0
+
+    if (g.kind === 'pan') {
+      if (!g.moved && Math.hypot(dx, dy) < 3) return
+      g.moved = true
+      this.el.classList.add('panning')
+      this.vx.set(g.vx0 + dx)
+      this.vy.set(g.vy0 + dy)
+      this.kick()
+      return
+    }
+
+    if (!g.started) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return
+      g.started = true
+      g.ids = subtreeIds(findNode(this.root, g.id)!).filter((id) => this.items.has(id))
+      for (const id of g.ids) {
+        const it = this.items.get(id)!
+        it.held = true
+        it.el.classList.add('dragging')
+      }
+      this.el.classList.add('dragging-node')
+    }
+    // The whole branch stays glued to the pointer, offset from where it was grabbed.
+    const s = this.vs.value
+    for (const id of g.ids) {
+      const it = this.items.get(id)!
+      it.x.value = it.x.target + dx / s
+      it.y.value = it.y.target + dy / s
+      it.x.velocity = it.y.velocity = 0
+    }
+    this.setDrop(g, this.dropTarget(g, e.clientX, e.clientY))
+    this.kick()
+  }
+
+  private onPointerUp = (e: PointerEvent) => {
+    const g = this.gesture
+    if (!g || g.pointerId !== e.pointerId) return
+    this.gesture = null
+    if (this.el.hasPointerCapture(e.pointerId)) this.el.releasePointerCapture(e.pointerId)
+    const v = this.releaseVelocity(e.timeStamp)
+
+    if (g.kind === 'pan') {
+      this.el.classList.remove('panning')
+      if (!g.moved) {
+        this.select(null)
+        return
+      }
+      if (this.animated && Math.hypot(v.x, v.y) > 120) {
+        // Throw the canvas: land where the flick was heading, at the hand's speed.
+        this.viewResponse = 0.6
+        this.vx.target = this.vx.value + project(v.x)
+        this.vy.target = this.vy.value + project(v.y)
+        this.vx.velocity = v.x
+        this.vy.velocity = v.y
+        this.kick()
+      }
+      return
+    }
+
+    if (!g.started) return
+    const s = this.vs.value
+    for (const id of g.ids) {
+      const it = this.items.get(id)
+      if (!it) continue
+      it.held = false
+      it.el.classList.remove('dragging')
+      if (this.animated) {
+        it.x.velocity = v.x / s
+        it.y.velocity = v.y / s
+        it.damping = 0.8
+      } else {
+        it.x.value = it.x.target
+        it.y.value = it.y.target
+      }
+    }
+    this.el.classList.remove('dragging-node')
+    const drop = g.drop
+    this.setDrop(g, null)
+
+    if (e.type === 'pointercancel') {
+      this.kick()
+      return
+    }
+    if (drop) {
+      this.mutate(() => {
+        const parent = findNode(this.root, drop)!
+        parent.collapsed = false
+        return moveNode(this.root, g.id, drop)
+      })
+    } else {
+      this.reorder(g.id, this.toWorld(e.clientX, e.clientY))
+    }
+    this.kick()
+  }
+
+  private releaseVelocity(now: number) {
+    const recent = this.trail.filter((p) => now - p.t < 100)
+    if (recent.length < 2) return { x: 0, y: 0 }
+    const a = recent[0]
+    const b = recent[recent.length - 1]
+    const dt = (b.t - a.t) / 1000
+    return dt > 0 ? { x: (b.x - a.x) / dt, y: (b.y - a.y) / dt } : { x: 0, y: 0 }
+  }
+
+  private dropTarget(g: Extract<Gesture, { kind: 'node' }>, clientX: number, clientY: number): string | null {
+    const p = this.toWorld(clientX, clientY)
+    const slop = 12
+    for (const [id, it] of this.items) {
+      if (it.leaving || it.held || g.ids.includes(id)) continue
+      if (Math.abs(p.x - it.x.value) <= it.w / 2 + slop && Math.abs(p.y - it.y.value) <= it.h / 2 + slop) return id
+    }
+    return null
+  }
+
+  private setDrop(g: Extract<Gesture, { kind: 'node' }>, id: string | null) {
+    if (g.drop === id) return
+    if (g.drop) this.items.get(g.drop)?.el.classList.remove('drop')
+    g.drop = id
+    if (id) this.items.get(id)?.el.classList.add('drop')
+  }
+
+  /** Dropped on empty canvas: slot the node among its siblings by where it landed. */
+  private reorder(id: string, at: { x: number; y: number }) {
+    const parent = findParent(this.root, id)
+    if (!parent) return
+    const from = parent.children.findIndex((c) => c.id === id)
+    const others = parent.children.filter((c) => c.id !== id)
+    const sideOf = (c: MNode) => this.placed.get(c.id)?.side ?? 1
+    const above = (c: MNode) => (this.placed.get(c.id)?.y ?? 0) < at.y
+    let index: number
+    if (parent === this.root) {
+      const side = at.x >= 0 ? 1 : -1
+      const right = others.filter((c) => sideOf(c) === 1)
+      const left = others.filter((c) => sideOf(c) === -1)
+      index = side === 1 ? right.filter(above).length : right.length + left.filter(above).length
+    } else {
+      index = others.filter(above).length
+    }
+    if (index === from) return
+    this.mutate(() => moveNode(this.root, id, parent.id, index))
+  }
+
+  private onDoubleClick = (e: MouseEvent) => {
+    const id = (e.target as HTMLElement).closest<HTMLElement>('.gj-node')?.dataset.id
+    if (!id || (e.target as HTMLElement).closest('.gj-badge')) return
+    if (this.mode === 'editing' && id === this.selectedId) return
+    this.select(id)
+    this.beginEdit('end')
+  }
+
+  // ───────────────────────── selection & editing ─────────────────────────
+
+  private select(id: string | null) {
+    if (id !== this.selectedId) this.commitEdit()
+    if (id && !findNode(this.root, id)) id = this.root.id
+    if (this.selectedId && this.selectedId !== id) {
+      const prev = this.items.get(this.selectedId)
+      if (prev) {
+        prev.el.classList.remove('selected', 'editing')
+        prev.label.removeAttribute('contenteditable')
+      }
+    }
+    this.selectedId = id
+    this.markTrail()
+    if (!id) {
+      ;(document.activeElement as HTMLElement | null)?.blur?.()
+      this.el.focus({ preventScroll: true })
+      return
+    }
+    const it = this.items.get(id)
+    if (!it) return
+    it.el.classList.add('selected')
+    this.arm(it)
+  }
+
+  /**
+   * "Armed": the selected label holds focus with its text fully selected but
+   * shows no caret. Typing — including through an IME — replaces the text and
+   * flips the node into editing, while arrows/Tab/Enter stay navigation keys.
+   */
+  private arm(it: Item) {
+    it.label.contentEditable = 'plaintext-only'
+    if (it.label.contentEditable !== 'plaintext-only') it.label.contentEditable = 'true'
+    it.label.focus({ preventScroll: true })
+    this.selectLabel(it, 'all')
+  }
+
+  private selectLabel(it: Item, how: 'all' | 'end') {
+    const range = document.createRange()
+    range.selectNodeContents(it.label)
+    if (how === 'end') range.collapse(false)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(range)
+  }
+
+  private beginEdit(caret: 'keep' | 'end') {
+    const it = this.selectedId ? this.items.get(this.selectedId) : null
+    if (!it || this.mode === 'editing') return
+    if (!this.editIsNew) this.snapshot()
+    this.editOriginal = it.node.text
+    this.mode = 'editing'
+    it.el.classList.add('editing')
+    if (document.activeElement !== it.label) it.label.focus({ preventScroll: true })
+    if (caret === 'end') this.selectLabel(it, 'end')
+  }
+
+  /** Ends editing. A brand-new node left empty simply disappears again. */
+  private commitEdit() {
+    if (this.mode !== 'editing') return
+    this.mode = 'armed'
+    const id = this.selectedId
+    const it = id ? this.items.get(id) : null
+    const wasNew = this.editIsNew
+    this.editIsNew = false
+    if (!it || !id) return
+    it.el.classList.remove('editing')
+    const text = oneLine(it.label.textContent)
+
+    if (wasNew && !text && id !== this.root.id) {
+      const parent = findParent(this.root, id)
+      removeNode(this.root, id)
+      this.undoStack.pop()
+      this.selectedId = null
+      this.sync()
+      this.select(parent?.id ?? this.root.id)
+      return
+    }
+    it.node.text = text
+    it.label.textContent = text
+    if (!wasNew && text === this.editOriginal) this.undoStack.pop()
+    else this.emit()
+    this.sync()
+    if (document.activeElement === it.label) this.selectLabel(it, 'all')
+  }
+
+  private cancelEdit() {
+    if (this.mode !== 'editing' || !this.selectedId) return
+    const it = this.items.get(this.selectedId)
+    if (it) it.label.textContent = this.editIsNew ? '' : this.editOriginal
+    this.commitEdit()
+  }
+
+  private onBeforeInput = (e: InputEvent) => {
+    if (this.mode === 'editing') {
+      if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') e.preventDefault()
+      return
+    }
+    if (e.inputType.startsWith('insert')) this.beginEdit('keep')
+    else e.preventDefault()
+  }
+
+  private onCompositionStart = () => {
+    if (this.mode !== 'editing') this.beginEdit('keep')
+  }
+
+  private onInput = () => {
+    if (this.mode !== 'editing' || !this.selectedId) return
+    const it = this.items.get(this.selectedId)
+    if (!it) return
+    it.node.text = oneLine(it.label.textContent)
+    this.sync() // the map breathes as you type
+    this.reveal(this.selectedId)
+  }
+
+  private onFocusOut = (e: FocusEvent) => {
+    if (this.mode !== 'editing') return
+    const it = this.selectedId ? this.items.get(this.selectedId) : null
+    if (it && e.target === it.label) this.commitEdit()
+  }
+
+  // ───────────────────────── mutations ─────────────────────────
+
+  private snapshot() {
+    this.undoStack.push({ tree: JSON.stringify(this.root), selected: this.selectedId })
+    if (this.undoStack.length > 200) this.undoStack.shift()
+    this.redoStack = []
+  }
+
+  private emit() {
+    this.opts.onChange?.(toMarkdown(this.root), this.root.text)
+  }
+
+  /** Runs a structural change with undo, re-layout and change notification. */
+  private mutate(change: () => boolean | void) {
+    this.commitEdit()
+    this.snapshot()
+    if (change() === false) {
+      this.undoStack.pop()
+      return false
+    }
+    this.sync()
+    this.emit()
+    return true
+  }
+
+  private timeTravel(from: Snapshot[], to: Snapshot[]) {
+    this.commitEdit()
+    const snap = from.pop()
+    if (!snap) return
+    to.push({ tree: JSON.stringify(this.root), selected: this.selectedId })
+    this.root = JSON.parse(snap.tree)
+    this.sync()
+    const id = snap.selected && findNode(this.root, snap.selected) ? snap.selected : this.root.id
+    this.selectedId = null
+    for (const it of this.items.values()) it.el.classList.remove('selected', 'editing')
+    this.select(id)
+    this.reveal(id)
+    this.emit()
+  }
+
+  private insert(parentId: string, index?: number) {
+    this.commitEdit()
+    const parent = findNode(this.root, parentId)
+    if (!parent) return
+    this.snapshot()
+    parent.collapsed = false
+    const node = createNode('')
+    parent.children.splice(index ?? parent.children.length, 0, node)
+    this.sync()
+    this.select(node.id)
+    this.editIsNew = true
+    this.beginEdit('end')
+    this.reveal(node.id)
+  }
+
+  private addChild() {
+    this.commitEdit()
+    this.insert(this.selectedId ?? this.root.id)
+  }
+
+  private addSibling(before: boolean) {
+    this.commitEdit()
+    const id = this.selectedId ?? this.root.id
+    const parent = findParent(this.root, id)
+    if (!parent) return this.insert(this.root.id)
+    const at = parent.children.findIndex((c) => c.id === id)
+    this.insert(parent.id, before ? at : at + 1)
+  }
+
+  private deleteSelected() {
+    const id = this.selectedId
+    if (!id || id === this.root.id) return
+    const parent = findParent(this.root, id)!
+    const at = parent.children.findIndex((c) => c.id === id)
+    const next = parent.children[at + 1] ?? parent.children[at - 1] ?? parent
+    this.mutate(() => removeNode(this.root, id))
+    this.selectedId = null
+    this.select(next.id)
+    this.reveal(next.id)
+  }
+
+  private toggleCollapse(id: string) {
+    const node = findNode(this.root, id)
+    if (!node || !node.children.length || node === this.root) return
+    this.commitEdit()
+    this.snapshot()
+    node.collapsed = !node.collapsed
+    this.sync()
+  }
+
+  private nudge(delta: number) {
+    const id = this.selectedId
+    const parent = id ? findParent(this.root, id) : null
+    if (!id || !parent) return
+    const at = parent.children.findIndex((c) => c.id === id)
+    const to = at + delta
+    if (to < 0 || to >= parent.children.length) return
+    this.mutate(() => moveNode(this.root, id, parent.id, to))
+    this.reveal(id)
+  }
+
+  // ───────────────────────── keyboard ─────────────────────────
+
+  private navigate(key: string) {
+    const id = this.selectedId
+    if (!id) return this.select(this.root.id)
+    const here = this.placed.get(id)
+    const node = findNode(this.root, id)
+    if (!here || !node) return
+    let next: string | null = null
+
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      const dir = key === 'ArrowRight' ? 1 : -1
+      if (here.side === 0) {
+        next = node.children.find((c) => this.placed.get(c.id)?.side === dir)?.id ?? null
+      } else if (dir === here.side) {
+        if (node.collapsed && node.children.length) this.toggleCollapse(id)
+        next = node.children[0]?.id ?? null
+      } else {
+        next = here.parent
+      }
+    } else {
+      const column = [...this.placed.values()]
+        .filter((p) => p.side === here.side && p.depth === here.depth)
+        .sort((a, b) => a.y - b.y)
+      const at = column.findIndex((p) => p.id === id)
+      next = column[at + (key === 'ArrowDown' ? 1 : -1)]?.id ?? null
+    }
+    if (next) {
+      this.select(next)
+      this.reveal(next)
+    }
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing || e.keyCode === 229) return
+    const mod = e.metaKey || e.ctrlKey
+
+    if (this.mode === 'editing') {
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        this.commitEdit()
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        this.cancelEdit()
+      } else if (e.key === 'Tab') {
+        e.preventDefault()
+        this.addChild()
+      }
+      return
+    }
+
+    if (mod) {
+      const key = e.key.toLowerCase()
+      if (key === 'z') (e.shiftKey ? this.redo() : this.undo(), e.preventDefault())
+      else if (key === '/') (this.selectedId && this.toggleCollapse(this.selectedId), e.preventDefault())
+      else if (key === '0') (this.fit(), e.preventDefault())
+      else if (key === '=' || key === '+') (this.zoomBy(1.25), e.preventDefault())
+      else if (key === '-') (this.zoomBy(0.8), e.preventDefault())
+      return
+    }
+
+    switch (e.key) {
+      case 'Tab':
+        e.preventDefault()
+        if (!e.shiftKey) this.addChild()
+        break
+      case 'Enter':
+        e.preventDefault()
+        this.addSibling(e.shiftKey)
+        break
+      case 'Backspace':
+      case 'Delete':
+        e.preventDefault()
+        this.deleteSelected()
+        break
+      case 'ArrowUp':
+      case 'ArrowDown':
+        e.preventDefault()
+        if (e.altKey) this.nudge(e.key === 'ArrowUp' ? -1 : 1)
+        else this.navigate(e.key)
+        break
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        e.preventDefault()
+        this.navigate(e.key)
+        break
+      case ' ':
+      case 'F2':
+        e.preventDefault()
+        if (this.selectedId) this.beginEdit('end')
+        break
+      case 'Escape':
+        e.preventDefault()
+        break
+    }
+  }
+}
+
+function clamp(v: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, v))
+}
