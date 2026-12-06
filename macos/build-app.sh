@@ -37,6 +37,18 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Markdown</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>net.daringfireball.markdown</string><string>public.plain-text</string></array>
+      <key>CFBundleTypeExtensions</key>
+      <array><string>md</string></array>
+    </dict>
+  </array>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>

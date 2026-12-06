@@ -1,5 +1,5 @@
 import './mindmap.css'
-import { layout, type Placed } from '../core/layout'
+import { layout, planRootDrop, type Placed } from '../core/layout'
 import { parseLinks, type Link } from '../core/links'
 import { parseMarkdown, toMarkdown } from '../core/markdown'
 import {
@@ -14,8 +14,21 @@ import {
 } from '../core/model'
 import { project, Spring } from '../core/spring'
 
+/** Interface text the engine shows itself. Defaults are Korean; hosts may pass their own. */
+export interface MindMapStrings {
+  /** Placeholder in an empty root. */
+  topic: string
+  /** Placeholder in an empty branch. */
+  idea: string
+  /** Tooltip of the "+" handle. */
+  addBranch: string
+}
+
+const DEFAULT_STRINGS: MindMapStrings = { topic: '주제', idea: '아이디어', addBranch: '가지 추가 (Tab)' }
+
 export interface MindMapOptions {
   markdown?: string
+  strings?: Partial<MindMapStrings>
   /** Called when a link inside a node is followed. */
   onOpenLink?: (link: Link) => void
   /** Called after every committed change with the serialized document. */
@@ -108,21 +121,29 @@ export class MindMapView {
   private width = 0
   private height = 0
   private fitted = false
-  private reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+  private reduced: MediaQueryList
   private resizeObserver: ResizeObserver
+  /** The document and window the map lives in — not necessarily the main ones (Obsidian popouts). */
+  private doc: Document
+  private win: Window
+  private strings: MindMapStrings
 
   constructor(
     container: HTMLElement,
     private opts: MindMapOptions = {},
   ) {
-    this.el = document.createElement('div')
+    this.doc = container.ownerDocument
+    this.win = this.doc.defaultView ?? window
+    this.reduced = this.win.matchMedia('(prefers-reduced-motion: reduce)')
+    this.strings = { ...DEFAULT_STRINGS, ...opts.strings }
+    this.el = this.make('div')
     this.el.className = 'gj'
     this.el.tabIndex = -1
-    this.world = document.createElement('div')
+    this.world = this.make('div')
     this.world.className = 'gj-world'
-    this.edges = document.createElementNS(SVG_NS, 'svg')
+    this.edges = this.doc.createElementNS(SVG_NS, 'svg')
     this.edges.classList.add('gj-edges')
-    this.nodes = document.createElement('div')
+    this.nodes = this.make('div')
     this.nodes.className = 'gj-nodes'
     this.world.append(this.edges, this.nodes)
     this.el.append(this.world)
@@ -141,7 +162,7 @@ export class MindMapView {
     // Typing near the edge must never scroll the canvas itself.
     this.el.addEventListener('scroll', () => this.el.scrollTo(0, 0))
     // Safari / WKWebView report trackpad pinches as gesture events.
-    this.el.addEventListener('gesturestart', this.onGestureStart as EventListener)
+    this.el.addEventListener('gesturestart', this.onGestureStart)
     this.el.addEventListener('gesturechange', this.onGestureChange as EventListener)
 
     this.resizeObserver = new ResizeObserver(() => this.onResize())
@@ -219,45 +240,51 @@ export class MindMapView {
 
   /** While text is being typed, undo belongs to the text; otherwise it steps the map back. */
   undo() {
-    if (this.mode === 'editing') document.execCommand('undo')
+    // execCommand is deprecated, but it is still the only way to undo typing inside a contenteditable.
+    if (this.mode === 'editing') this.doc.execCommand('undo')
     else this.timeTravel(this.undoStack, this.redoStack)
   }
 
   redo() {
-    if (this.mode === 'editing') document.execCommand('redo')
+    if (this.mode === 'editing') this.doc.execCommand('redo')
     else this.timeTravel(this.redoStack, this.undoStack)
   }
 
   destroy() {
-    cancelAnimationFrame(this.raf)
+    this.win.cancelAnimationFrame(this.raf)
     this.resizeObserver.disconnect()
     this.el.remove()
   }
 
   // ───────────────────────── tree → screen ─────────────────────────
 
+  /** Creates elements in the map's own document (an Obsidian popout window has its own). */
+  private make<K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K] {
+    return this.doc.createElement(tag)
+  }
+
   private get animated() {
     return !this.reduced.matches
   }
 
   private createItem(node: MNode): Item {
-    const el = document.createElement('div')
+    const el = this.make('div')
     el.className = 'gj-node'
     el.dataset.id = node.id
-    const dot = document.createElement('i')
+    const dot = this.make('i')
     dot.className = 'gj-dot'
-    const label = document.createElement('span')
+    const label = this.make('span')
     label.className = 'gj-label'
     label.spellcheck = false
     label.textContent = node.text
-    const badge = document.createElement('b')
+    const badge = this.make('b')
     badge.className = 'gj-badge'
-    const add = document.createElement('span')
+    const add = this.make('span')
     add.className = 'gj-add'
-    add.title = '가지 추가 (Tab)'
+    add.title = this.strings.addBranch
     el.append(dot, label, badge, add)
     this.nodes.append(el)
-    const path = document.createElementNS(SVG_NS, 'path')
+    const path = this.doc.createElementNS(SVG_NS, 'path')
     this.edges.append(path)
     const item: Item = {
       node, el, label, badge, path,
@@ -281,8 +308,8 @@ export class MindMapView {
     }
     it.label.replaceChildren(
       ...segments.map((seg) => {
-        if (!seg.link) return document.createTextNode(seg.text)
-        const span = document.createElement('span')
+        if (!seg.link) return this.doc.createTextNode(seg.text)
+        const span = this.make('span')
         span.className = 'gj-link'
         span.dataset.kind = seg.link.kind
         span.dataset.target = seg.link.target
@@ -317,6 +344,7 @@ export class MindMapView {
       if (sig !== it.sig) {
         it.sig = sig
         it.el.dataset.depth = level
+        it.label.dataset.placeholder = depth === 0 ? this.strings.topic : this.strings.idea
         it.badge.textContent = hidden ? String(hidden) : ''
         it.w = it.el.offsetWidth
         it.h = it.el.offsetHeight
@@ -395,7 +423,7 @@ export class MindMapView {
   private kick() {
     if (this.raf) return
     this.lastFrame = performance.now()
-    this.raf = requestAnimationFrame(this.frame)
+    this.raf = this.win.requestAnimationFrame(this.frame)
   }
 
   private frame = (now: number) => {
@@ -421,7 +449,7 @@ export class MindMapView {
     moving ||= v1 || v2 || v3
 
     this.draw()
-    this.raf = moving ? requestAnimationFrame(this.frame) : 0
+    this.raf = moving ? this.win.requestAnimationFrame(this.frame) : 0
   }
 
   private draw() {
@@ -753,15 +781,22 @@ export class MindMapView {
     const others = parent.children.filter((c) => c.id !== id)
     const sideOf = (c: MNode) => this.placed.get(c.id)?.side ?? 1
     const above = (c: MNode) => (this.placed.get(c.id)?.y ?? 0) < at.y
-    let index: number
     if (parent === this.root) {
-      const side = at.x >= 0 ? 1 : -1
-      const right = others.filter((c) => sideOf(c) === 1)
-      const left = others.filter((c) => sideOf(c) === -1)
-      index = side === 1 ? right.filter(above).length : right.length + left.filter(above).length
-    } else {
-      index = others.filter(above).length
+      // A main branch lands on whichever side of the root it was dropped, and from
+      // then on the sides stay where they were put instead of rebalancing.
+      const { index, split } = planRootDrop(
+        others.map((c) => ({ side: sideOf(c), y: this.placed.get(c.id)?.y ?? 0 })),
+        at,
+      )
+      const current = parent.children.filter((c) => sideOf(c) === 1).length
+      if (index === from && split === current) return
+      this.mutate(() => {
+        moveNode(this.root, id, parent.id, index)
+        this.root.split = split
+      })
+      return
     }
+    const index = others.filter(above).length
     if (index === from) return
     this.mutate(() => moveNode(this.root, id, parent.id, index))
   }
@@ -781,7 +816,7 @@ export class MindMapView {
     this.selectedId = id
     this.sync() // labels switch between rendered links and source text
     if (!id) {
-      ;(document.activeElement as HTMLElement | null)?.blur?.()
+      ;(this.doc.activeElement as HTMLElement | null)?.blur?.()
       this.el.focus({ preventScroll: true })
       return
     }
@@ -804,10 +839,10 @@ export class MindMapView {
   }
 
   private selectLabel(it: Item, how: 'all' | 'end') {
-    const range = document.createRange()
+    const range = this.doc.createRange()
     range.selectNodeContents(it.label)
     if (how === 'end') range.collapse(false)
-    const sel = window.getSelection()
+    const sel = this.doc.getSelection()
     sel?.removeAllRanges()
     sel?.addRange(range)
   }
@@ -819,7 +854,7 @@ export class MindMapView {
     this.editOriginal = it.node.text
     this.mode = 'editing'
     it.el.classList.add('editing')
-    if (document.activeElement !== it.label) it.label.focus({ preventScroll: true })
+    if (this.doc.activeElement !== it.label) it.label.focus({ preventScroll: true })
     if (caret === 'end') this.selectLabel(it, 'end')
   }
 
@@ -849,7 +884,7 @@ export class MindMapView {
     if (!wasNew && text === this.editOriginal) this.undoStack.pop()
     else this.emit()
     this.sync()
-    if (document.activeElement === it.label) this.selectLabel(it, 'all')
+    if (this.doc.activeElement === it.label) this.selectLabel(it, 'all')
   }
 
   private cancelEdit() {
@@ -917,7 +952,7 @@ export class MindMapView {
     const snap = from.pop()
     if (!snap) return
     to.push({ tree: JSON.stringify(this.root), selected: this.selectedId })
-    this.root = JSON.parse(snap.tree)
+    this.root = JSON.parse(snap.tree) as MNode
     this.sync()
     const id = snap.selected && findNode(this.root, snap.selected) ? snap.selected : this.root.id
     this.selectedId = null
@@ -927,14 +962,22 @@ export class MindMapView {
     this.emit()
   }
 
-  private insert(parentId: string, index?: number) {
+  private insert(parentId: string, index?: number, side?: 1 | -1) {
     this.commitEdit()
     const parent = findNode(this.root, parentId)
     if (!parent) return
     this.snapshot()
     parent.collapsed = false
     const node = createNode('')
-    parent.children.splice(index ?? parent.children.length, 0, node)
+    let at = index ?? parent.children.length
+    const split = this.root.split
+    if (parent === this.root && split !== undefined) {
+      // Sides are pinned: a new main branch joins the side it was asked for (right by default).
+      const onRight = side !== undefined ? side === 1 : index === undefined || at < split
+      if (index === undefined) at = onRight ? split : parent.children.length
+      if (onRight) this.root.split = split + 1
+    }
+    parent.children.splice(at, 0, node)
     this.sync()
     this.select(node.id)
     this.editIsNew = true
@@ -953,7 +996,8 @@ export class MindMapView {
     const parent = findParent(this.root, id)
     if (!parent) return this.insert(this.root.id)
     const at = parent.children.findIndex((c) => c.id === id)
-    this.insert(parent.id, before ? at : at + 1)
+    const side = this.placed.get(id)?.side === -1 ? -1 : 1
+    this.insert(parent.id, before ? at : at + 1, side)
   }
 
   private deleteSelected() {
@@ -1049,11 +1093,20 @@ export class MindMapView {
         const link = node && parseLinks(node.text).find((seg) => seg.link)?.link
         if (link) this.opts.onOpenLink?.(link)
         e.preventDefault()
-      } else if (key === 'z') (e.shiftKey ? this.redo() : this.undo(), e.preventDefault())
-      else if (key === '/') (this.selectedId && this.toggleCollapse(this.selectedId), e.preventDefault())
-      else if (key === '0') (this.fit(), e.preventDefault())
-      else if (key === '=' || key === '+') (this.zoomBy(1.25), e.preventDefault())
-      else if (key === '-') (this.zoomBy(0.8), e.preventDefault())
+        return
+      }
+      const action: Record<string, () => void> = {
+        z: () => (e.shiftKey ? this.redo() : this.undo()),
+        '/': () => this.selectedId && this.toggleCollapse(this.selectedId),
+        '0': () => this.fit(),
+        '=': () => this.zoomBy(1.25),
+        '+': () => this.zoomBy(1.25),
+        '-': () => this.zoomBy(0.8),
+      }
+      if (action[key]) {
+        action[key]()
+        e.preventDefault()
+      }
       return
     }
 

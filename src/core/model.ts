@@ -3,6 +3,11 @@ export interface MNode {
   text: string
   children: MNode[]
   collapsed?: boolean
+  /**
+   * Root only. How many of the root's children sit on the right; the rest sit
+   * on the left. Unset means the layout balances the two sides by itself.
+   */
+  split?: number
 }
 
 let seq = 0
@@ -44,11 +49,18 @@ export function subtreeIds(node: MNode, out: string[] = []): string[] {
   return out
 }
 
+/** Removes a child, keeping the root's left/right split pointing at the same branches. */
+function detach(root: MNode, parent: MNode, id: string) {
+  const at = parent.children.findIndex((c) => c.id === id)
+  if (parent === root && root.split !== undefined && at < root.split) root.split--
+  parent.children.splice(at, 1)
+}
+
 /** Detach a node from the tree. Returns false for the root or an unknown id. */
 export function removeNode(root: MNode, id: string): boolean {
   const parent = findParent(root, id)
   if (!parent) return false
-  parent.children = parent.children.filter((c) => c.id !== id)
+  detach(root, parent, id)
   return true
 }
 
@@ -59,8 +71,13 @@ export function moveNode(root: MNode, id: string, parentId: string, index?: numb
   const oldParent = findParent(root, id)
   if (!node || !target || !oldParent) return false
   if (id === parentId || isDescendant(node, parentId)) return false
-  oldParent.children = oldParent.children.filter((c) => c.id !== id)
-  const at = index === undefined ? target.children.length : Math.max(0, Math.min(index, target.children.length))
+  detach(root, oldParent, id)
+  let at = index === undefined ? target.children.length : Math.max(0, Math.min(index, target.children.length))
+  if (target === root && root.split !== undefined) {
+    // With pinned sides, a branch dropped onto the root joins the right column.
+    if (index === undefined) at = root.split
+    if (index === undefined || at < root.split) root.split++
+  }
   target.children.splice(at, 0, node)
   return true
 }

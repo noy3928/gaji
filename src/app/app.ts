@@ -85,8 +85,11 @@ export class App {
   }
 
   async start() {
+    const wanted = await this.host.launchDoc()
     const docs = await this.host.list()
-    if (docs.length) {
+    if (wanted && docs.some((d) => d.id === wanted)) {
+      await this.open(wanted)
+    } else if (docs.length) {
       await this.open(docs.sort((a, b) => b.modified - a.modified)[0].id)
     } else {
       this.docId = await this.host.write(null, WELCOME, '가지')
@@ -124,6 +127,16 @@ export class App {
     this.view.editRoot()
   }
 
+  /** Shows a document the native app just pointed its folder at (File → Open, Finder, the Dock). */
+  async openDoc(id: string) {
+    window.clearTimeout(this.saveTimer)
+    this.pending = null
+    this.closePanels(false)
+    this.docId = id
+    this.show(await this.host.read(id))
+    this.view.focus()
+  }
+
   /** Re-read storage, e.g. after the native app switched folders. */
   async reload() {
     this.pending = null
@@ -140,7 +153,7 @@ export class App {
   }
 
   flush(): Promise<void> {
-    clearTimeout(this.saveTimer)
+    window.clearTimeout(this.saveTimer)
     const job = this.pending
     if (!job) return this.saving
     this.pending = null
@@ -161,7 +174,7 @@ export class App {
   private changed(markdown: string, title: string) {
     this.setTitle(title)
     this.pending = { markdown, title }
-    clearTimeout(this.saveTimer)
+    window.clearTimeout(this.saveTimer)
     this.saveTimer = window.setTimeout(() => void this.flush(), 350)
   }
 
@@ -225,6 +238,20 @@ export class App {
     this.titleButton.classList.add('open')
   }
 
+  private async removeDoc(id: string) {
+    const wasCurrent = id === this.docId
+    if (wasCurrent) {
+      window.clearTimeout(this.saveTimer)
+      this.pending = null
+    }
+    await this.host.remove(id)
+    if (wasCurrent) {
+      this.docId = null
+      await this.start()
+    }
+    this.renderLibrary(await this.host.list())
+  }
+
   private renderLibrary(docs: DocMeta[]) {
     this.library.replaceChildren()
     const list = h('div', 'ga-list')
@@ -232,30 +259,19 @@ export class App {
       const row = h('div', 'ga-row')
       if (doc.id === this.docId) row.classList.add('current')
       const name = h('button', 'ga-row-name', doc.title || '제목 없음')
-      name.addEventListener('click', async () => {
+      name.addEventListener('click', () => {
         this.closePanels(false)
-        if (doc.id !== this.docId) await this.open(doc.id)
-        this.view.focus()
+        void (doc.id !== this.docId ? this.open(doc.id) : Promise.resolve()).then(() => this.view.focus())
       })
       const remove = h('button', 'ga-row-remove', '삭제')
-      remove.addEventListener('click', async () => {
+      remove.addEventListener('click', () => {
         // Two-step: the first press only arms the button.
         if (!remove.classList.contains('armed')) {
           remove.classList.add('armed')
           remove.textContent = this.host.native ? '휴지통으로' : '정말 삭제'
           return
         }
-        const wasCurrent = doc.id === this.docId
-        if (wasCurrent) {
-          clearTimeout(this.saveTimer)
-          this.pending = null
-        }
-        await this.host.remove(doc.id)
-        if (wasCurrent) {
-          this.docId = null
-          await this.start()
-        }
-        this.renderLibrary(await this.host.list())
+        void this.removeDoc(doc.id)
       })
       row.append(name, remove)
       list.append(row)

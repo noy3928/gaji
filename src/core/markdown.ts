@@ -17,7 +17,10 @@ import { createNode, type MNode } from './model'
 const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ').trim()
 
 export function toMarkdown(root: MNode): string {
-  const lines = ['---', 'mindmap: true', '---', '', `# ${oneLine(root.text)}`, '']
+  const lines = ['---', 'mindmap: true']
+  // Number of main branches on the right side; only written once sides were chosen by hand.
+  if (root.split !== undefined) lines.push(`mindmap-split: ${root.split}`)
+  lines.push('---', '', `# ${oneLine(root.text)}`, '')
   const walk = (node: MNode, depth: number) => {
     lines.push(`${'\t'.repeat(depth)}- ${oneLine(node.text)}`)
     node.children.forEach((c) => walk(c, depth + 1))
@@ -28,12 +31,18 @@ export function toMarkdown(root: MNode): string {
 
 export function parseMarkdown(markdown: string): MNode {
   let body = markdown.replace(/\r\n?/g, '\n')
+  let split: number | undefined
   if (body.startsWith('---\n')) {
     const end = body.indexOf('\n---', 3)
-    if (end !== -1) body = body.slice(body.indexOf('\n', end + 1) + 1 || body.length)
+    if (end !== -1) {
+      const found = /^mindmap-split:\s*(\d+)\s*$/m.exec(body.slice(0, end))
+      if (found) split = Number(found[1])
+      body = body.slice(body.indexOf('\n', end + 1) + 1 || body.length)
+    }
   }
 
   const root = createNode('')
+  if (split !== undefined) root.split = split
   let hasRoot = false
   // Headings below H1 become branches; list items nest under the latest heading.
   let headings: { level: number; node: MNode }[] = []

@@ -1,49 +1,152 @@
-# 가지 (Gaji)
+# Gaji
 
-미니멀한 마인드맵 앱. 맥 앱은 `/Applications/Gaji.app`, 문서는 `~/Documents/Gaji/*.md`에 저장된다.
+**Gaji** (가지, Korean for *branch*) is a minimal mind map for Obsidian. It opens a Markdown outline as a mind map, lets you edit it from the keyboard or the mouse, and saves it back as the same plain Markdown list.
 
-## 명령
+[한국어 README](README.ko.md)
 
-```bash
-npm run dev            # 브라우저에서 개발 (localhost:5191, 저장은 localStorage)
-npm test               # 코어 단위 테스트
-npm run app            # build/Gaji.app 빌드
-npm run app -- --install   # 빌드 후 /Applications에 설치
-```
+![A mind map in Gaji, light appearance](docs/screenshot-light.png)
 
-## 구조
+## Why Gaji
 
-| 경로 | 역할 |
+- **Your note stays a note.** A mind map is a heading and a nested list. It reads fine in any Markdown editor, on mobile, in search, and in Git.
+- **Quiet by design.** Grey lines, one small colour dot per main branch, and colour only on the path to the node you selected.
+- **Fast to think in.** Type to replace, Tab to grow a branch, Enter for the next idea. Motion follows springs, so moving things around never feels jumpy.
+
+## Getting started
+
+1. Install the plugin (see [Installation](#installation)) and enable **Gaji Mind Map** in **Settings → Community plugins**.
+2. Run **Gaji Mind Map: Create new mind map** from the command palette, or open any note that is only headings and lists and select **Open as mind map** in the note's header.
+3. Start typing.
+
+Notes that have `mindmap: true` in their properties open as a mind map automatically. To see or edit the Markdown, select **Open as Markdown** in the header of the mind map.
+
+## Using the mind map
+
+### Keyboard
+
+| Key | Action |
 | --- | --- |
-| `src/core/` | 트리 모델, 마크다운 직렬화, 레이아웃, 스프링. DOM을 모른다. |
-| `src/view/mindmap.ts` | `MindMapView` — 캔버스, 제스처, 키보드, 편집. 저장소를 모른다. |
-| `src/app/` | 문서 목록·저장을 맡는 셸과 `Host`(브라우저 / 맥 앱) |
-| `macos/` | WKWebView 창, 메뉴, 파일 저장을 맡는 Swift 셸과 아이콘 |
+| Type anything | Replace the selected node's text |
+| `Space` or `F2` | Edit the selected node, keeping its text |
+| `Tab` | Add a child |
+| `Enter` | Add a sibling below (`Shift+Enter`: above) |
+| `Enter` / `Esc` while editing | Finish / cancel editing |
+| Arrow keys | Move between nodes |
+| `Option+↑` / `Option+↓` | Reorder among siblings |
+| `Backspace` / `Delete` | Delete the node and its branch |
+| `Cmd+/` | Collapse or expand |
+| `Cmd+Enter` | Follow the first link in the node |
+| `Cmd+Z` / `Cmd+Shift+Z` | Undo / redo |
 
-## 파일 형식
+On Windows and Linux, use `Ctrl` for `Cmd` and `Alt` for `Option`.
 
-마인드맵은 마크다운 개요 한 장이다. 옵시디언에서 그대로 열리고 고칠 수 있다.
+### Mouse and trackpad
+
+- **Double-click** a node to edit it.
+- Select **+** at the edge of a node to add a child.
+- **Drag** a node onto another node to move it there, with its whole branch.
+- **Drag** a main branch to the empty space left or right of the centre to move it to that side. Gaji keeps the sides you choose.
+- Select the number badge on a collapsed node, or **Option-click** a node, to collapse or expand it.
+- **Scroll** with two fingers to pan, **pinch** to zoom.
+
+### Links
+
+Write `[[Note name]]`, `[[Note name|label]]` or a web address in a node. Links appear underlined; select one to follow it. Wiki links open in Obsidian as usual, web addresses open in your browser.
+
+## File format
 
 ```markdown
 ---
 mindmap: true
+mindmap-split: 3
 ---
 
-# 주제
+# Launch plan
 
-- 가지
-	- 잎
+- Research
+	- User interviews
+	- [[Survey results]]
+- Design
+	- Wireframes
 ```
 
-접힘 상태는 파일에 남기지 않는다.
+- The first `# Heading` is the centre of the map. A note without one uses its file name.
+- Each list item is a node; indentation makes the branches. Lower headings (`##`) are read as branches too.
+- `mindmap: true` makes the note open as a mind map. `mindmap-split` is the number of main branches on the right; it is written only after you move a branch from one side to the other.
+- Any other properties, such as `tags` or `aliases`, are kept as they are.
 
-## 옵시디언으로 옮기기
+### What Gaji will not open
 
-지금도 **파일 → 저장 폴더 바꾸기…** 로 볼트 안의 폴더를 고르면 같은 파일을 양쪽에서 쓴다.
+Gaji only opens notes whose body is headings and list items. If a note also has paragraphs, numbered lists, tables or code blocks, Gaji shows a notice and leaves the note alone, because saving it as a mind map would remove that content.
 
-플러그인으로 만들 때는 `src/core`와 `src/view`를 그대로 가져가고 `src/app`만 바꾼다.
+## Limitations
 
-1. `mindmap: true` frontmatter가 있는 파일을 여는 `TextFileView`를 등록한다.
-2. `setViewData(data)`에서 `view.setMarkdown(data)`를 부른다.
-3. `new MindMapView(contentEl, { onChange })`의 `onChange`에서 `requestSave()`를 부르고, `getViewData()`는 `view.getMarkdown()`을 돌려준다.
-4. `mindmap.css`의 `--gj-*` 변수를 옵시디언 테마 변수(`--background-primary`, `--text-normal` 등)에 연결한다.
+- Desktop only.
+- Each node is a single line. Line breaks inside a node are saved as spaces.
+- Collapsed branches are not saved; they expand again when the note is reopened.
+- List items are saved with tab indentation and `-` bullets.
+- Obsidian's own zoom shortcuts (`Cmd+0`, `Cmd+=`, `Cmd+-`) may take precedence over the map's. Use pinch to zoom.
+
+## Installation
+
+### From Community plugins
+
+Once Gaji is listed in the Obsidian Community directory, open **Settings → Community plugins → Browse**, search for **Gaji Mind Map**, then select **Install** and **Enable**.
+
+### With BRAT
+
+1. Install and enable [BRAT](https://obsidian.md/plugins?id=obsidian42-brat).
+2. Run **BRAT: Add a beta plugin for testing** and enter `noy3928/gaji`.
+3. Enable **Gaji Mind Map** in **Settings → Community plugins**.
+
+### Manually
+
+1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/noy3928/gaji/releases/latest).
+2. Copy them into `<your vault>/.obsidian/plugins/gaji/`.
+3. Reload Obsidian and enable **Gaji Mind Map** in **Settings → Community plugins**.
+
+## Privacy
+
+Gaji makes no network requests and collects no data. It reads and writes only the notes you open as a mind map, and only when you edit them.
+
+## The macOS app
+
+This repository also contains a small standalone macOS app built on the same engine. It keeps mind maps as Markdown files in a folder of your choice. Its interface is in Korean.
+
+```bash
+npm install
+npm run app                # builds build/Gaji.app
+npm run app -- --install   # builds and copies it to /Applications
+```
+
+It needs Xcode's command line tools.
+
+## Development
+
+```bash
+npm install
+npm run dev        # the engine in a browser at http://localhost:5191
+npm test           # unit tests
+npm run lint       # the same lint rules as the Community directory's review
+npm run obsidian   # builds the plugin into build/obsidian
+npm run obsidian -- "/path/to/vault"   # builds and installs it into a vault
+```
+
+| Path | What it holds |
+| --- | --- |
+| `src/core/` | Tree model, Markdown format, layout, links and springs. No DOM. |
+| `src/view/` | `MindMapView`: the canvas, gestures, keyboard and editing. No storage. |
+| `src/obsidian/` | The Obsidian plugin: the view, note handling and theme colours. |
+| `src/app/`, `macos/` | The macOS app. |
+
+### Releasing
+
+```bash
+npm run release -- 1.0.1
+```
+
+This updates `manifest.json`, `versions.json` and `package.json`, runs the tests and lint, builds, tags, pushes, and publishes a GitHub release with `main.js`, `manifest.json` and `styles.css`.
+
+## License
+
+[MIT](LICENSE)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { layout, splitIndex } from '../src/core/layout'
+import { isMindmap, isOutlineOnly, toFile, toView } from '../src/obsidian/document'
+import { layout, planRootDrop, splitIndex } from '../src/core/layout'
 import { parseLinks } from '../src/core/links'
 import { parseMarkdown, toMarkdown } from '../src/core/markdown'
 import { createNode, findNode, moveNode, removeNode, type MNode } from '../src/core/model'
@@ -136,5 +137,118 @@ describe('links', () => {
       { text: 'example.com/x', link: { kind: 'url', target: 'https://www.example.com/x' } },
       { text: '.' },
     ])
+  })
+})
+
+describe('pinned sides', () => {
+  const size = () => ({ w: 100, h: 30 })
+  const tree = () => createNode('r', [createNode('a'), createNode('b'), createNode('c')])
+  const sides = (r: MNode) => r.children.map((c) => layout(r, size).get(c.id)!.side)
+
+  it('puts children past the split on the left', () => {
+    const r = tree()
+    r.split = 2
+    expect(sides(r)).toEqual([1, 1, -1])
+    r.split = 0
+    expect(sides(r)).toEqual([-1, -1, -1])
+  })
+
+  it('keeps the split on the same branches when one is removed or moved away', () => {
+    const r = tree()
+    r.split = 2
+    removeNode(r, r.children[0].id)
+    expect(r.split).toBe(1)
+    expect(sides(r)).toEqual([1, -1])
+    moveNode(r, r.children[0].id, r.children[1].id)
+    expect(r.split).toBe(0)
+  })
+
+  it('adds a branch dropped on the root to the right column', () => {
+    const r = tree()
+    r.split = 1
+    const leaf = createNode('x')
+    r.children[2].children.push(leaf)
+    moveNode(r, leaf.id, r.id)
+    expect(r.children.map((c) => c.text)).toEqual(['a', 'x', 'b', 'c'])
+    expect(sides(r)).toEqual([1, 1, -1, -1])
+  })
+
+  it('round-trips through markdown', () => {
+    const r = tree()
+    r.split = 1
+    const md = toMarkdown(r)
+    expect(md).toContain('mindmap-split: 1')
+    expect(parseMarkdown(md).split).toBe(1)
+    expect(parseMarkdown(toMarkdown(tree())).split).toBeUndefined()
+  })
+})
+
+describe('dropping a main branch beside the root', () => {
+  // Mirrors the reported map: three main branches, all on the right, the third one dragged.
+  const others = [
+    { side: 1, y: -100 },
+    { side: 1, y: 60 },
+  ]
+
+  it('moves it to the left when dropped left of the root', () => {
+    expect(planRootDrop(others, { x: -200, y: 0 })).toEqual({ index: 2, split: 2 })
+  })
+
+  it('keeps it on the right, ordered by height, when dropped on the right', () => {
+    expect(planRootDrop(others, { x: 200, y: 0 })).toEqual({ index: 1, split: 3 })
+  })
+
+  it('orders it among branches already on the left', () => {
+    const mixed = [{ side: 1, y: 0 }, { side: -1, y: -50 }, { side: -1, y: 50 }]
+    expect(planRootDrop(mixed, { x: -200, y: 0 })).toEqual({ index: 2, split: 1 })
+    expect(planRootDrop(mixed, { x: 200, y: 80 })).toEqual({ index: 1, split: 2 })
+  })
+
+  it('applied to the tree, the dragged branch ends up on the left', () => {
+    const size = () => ({ w: 100, h: 30 })
+    const r = createNode('r', [createNode('a'), createNode('b'), createNode('c')])
+    const c = r.children[2]
+    const plan = planRootDrop(others, { x: -200, y: 0 })
+    moveNode(r, c.id, r.id, plan.index)
+    r.split = plan.split
+    const placed = layout(r, size)
+    expect(r.children.map((n) => placed.get(n.id)!.side)).toEqual([1, 1, -1])
+    expect(parseMarkdown(toMarkdown(r)).split).toBe(2)
+  })
+})
+
+describe('obsidian document glue', () => {
+  const note = '---\ntags:\n  - 강의\nmindmap: true\ncreated: 2026-12-01\n---\n\n# 주제\n\n- A\n\t- A1\n'
+
+  it('recognises mind map notes', () => {
+    expect(isMindmap(note)).toBe(true)
+    expect(isMindmap('# 그냥 노트\n\n- a\n')).toBe(false)
+    expect(isMindmap('---\nmindmap: false\n---\n')).toBe(false)
+  })
+
+  it('only accepts notes that are pure outlines', () => {
+    expect(isOutlineOnly(note)).toBe(true)
+    expect(isOutlineOnly('# t\n\n## h\n* a\n  + b\n')).toBe(true)
+    expect(isOutlineOnly('# t\n\n문단이 있다\n- a\n')).toBe(false)
+    expect(isOutlineOnly('# t\n\n1. 번호 목록\n')).toBe(false)
+    expect(isOutlineOnly('- a\n  이어지는 줄\n')).toBe(false)
+  })
+
+  it('keeps the other properties through an edit', () => {
+    const tree = parseMarkdown(toView(note, '파일'))
+    expect(tree.text).toBe('주제')
+    tree.children[0].children.push(createNode('A2'))
+    tree.split = 1
+    const saved = toFile(toMarkdown(tree), note)
+    expect(saved).toBe('---\nmindmap: true\nmindmap-split: 1\ntags:\n  - 강의\ncreated: 2026-12-01\n---\n\n# 주제\n\n- A\n\t- A1\n\t- A2\n')
+    // Saving again changes nothing, so a save echoed back from disk is recognised.
+    expect(toFile(toMarkdown(parseMarkdown(toView(saved, '파일'))), saved)).toBe(saved)
+  })
+
+  it('uses the file name as the root of an untitled note', () => {
+    const tree = parseMarkdown(toView('- a\n- b\n', '내 노트'))
+    expect(tree.text).toBe('내 노트')
+    expect(tree.children.map((c) => c.text)).toEqual(['a', 'b'])
+    expect(toFile(toMarkdown(tree), '- a\n- b\n')).toBe('---\nmindmap: true\n---\n\n# 내 노트\n\n- a\n- b\n')
   })
 })

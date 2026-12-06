@@ -72,6 +72,73 @@ final class Store {
         return name
     }
 
+    // MARK: Opening any Markdown file
+
+    private static let frontmatter = "---\nmindmap: true\n---\n\n"
+
+    static func isMindMap(_ text: String) -> Bool {
+        text.hasPrefix("---") && String(text.prefix(200)).contains("mindmap: true")
+    }
+
+    /// Turns a plain note into a mind map outline. `lossy` is true when the note holds
+    /// something an outline cannot keep (prose, other frontmatter), which saving would drop.
+    static func outline(from text: String, title: String) -> (markdown: String, lossy: Bool) {
+        var body = text.replacingOccurrences(of: "\r\n", with: "\n")
+        var lossy = false
+        if body.hasPrefix("---\n"), let close = body.range(of: "\n---", range: body.index(body.startIndex, offsetBy: 3)..<body.endIndex) {
+            let inside = body[body.index(body.startIndex, offsetBy: 4)..<close.lowerBound]
+            if !inside.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lossy = true }
+            let rest = body[close.upperBound...]
+            body = String(rest.drop { $0 != "\n" }.dropFirst())
+        }
+        var hasTitle = false
+        for line in body.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            if line.range(of: "^#{1,6}\\s+", options: .regularExpression) != nil {
+                if line.hasPrefix("# ") { hasTitle = true }
+            } else if line.range(of: "^[ \\t]*[-*+]\\s+", options: .regularExpression) == nil {
+                lossy = true
+            }
+        }
+        let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        var out = frontmatter
+        if !hasTitle { out += "# \(title)\n\n" }
+        if !trimmedBody.isEmpty { out += trimmedBody + "\n" }
+        return (out, lossy)
+    }
+
+    /// A free file name next to `file` for the mind map copy of a note.
+    func copyURL(for file: URL) -> URL {
+        let dir = file.deletingLastPathComponent()
+        let base = file.deletingPathExtension().lastPathComponent + " 마인드맵"
+        var candidate = dir.appendingPathComponent(base + ".md")
+        var n = 2
+        while fm.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(base) \(n).md")
+            n += 1
+        }
+        return candidate
+    }
+
+    // MARK: Recent files
+
+    private let recentKey = "recentFiles"
+
+    var recent: [URL] {
+        (UserDefaults.standard.stringArray(forKey: recentKey) ?? [])
+            .map { URL(fileURLWithPath: $0) }
+            .filter { fm.fileExists(atPath: $0.path) }
+    }
+
+    func noteRecent(_ file: URL) {
+        var paths = (UserDefaults.standard.stringArray(forKey: recentKey) ?? []).filter { $0 != file.path }
+        paths.insert(file.path, at: 0)
+        UserDefaults.standard.set(Array(paths.prefix(12)), forKey: recentKey)
+    }
+
+    func clearRecent() { UserDefaults.standard.removeObject(forKey: recentKey) }
+
     /// Deleting moves the file to the Trash, so it can always be put back.
     func remove(_ id: String) throws {
         try fm.trashItem(at: url(id), resultingItemURL: nil)
@@ -106,10 +173,15 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithReply {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessageHandlerWithReply {
     private let store = Store()
     private var window: NSWindow!
     private var webView: WKWebView!
+    /// The page has asked for its first document, so it can be told to switch from now on.
+    private var pageReady = false
+    /// A file opened before the page was ready (launching by opening a file).
+    private var launchDoc = ""
+    private let recentMenu = NSMenu(title: "최근 문서 열기")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let config = WKWebViewConfiguration()
@@ -141,6 +213,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         webView.load(URLRequest(url: URL(string: "gaji://app/index.html")!))
     }
 
+    // MARK: Opening files (Finder "Open With", a drop on the Dock icon, `open -a Gaji note.md`)
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let url = urls.first(where: { $0.pathExtension.lowercased() == "md" }) { openFile(url) }
+    }
+
+    /// Shows any Markdown file as a mind map: the app moves to that file's folder and opens it.
+    /// A note that is not a mind map yet is turned into one; when that would lose text, a copy is made instead.
+    private func openFile(_ picked: URL) {
+        var file = picked.standardizedFileURL
+        do {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            if !Store.isMindMap(text) {
+                let name = file.deletingPathExtension().lastPathComponent
+                let converted = Store.outline(from: text, title: name)
+                if converted.lossy {
+                    let alert = NSAlert()
+                    alert.messageText = "‘\(name)’에는 마인드맵으로 옮길 수 없는 내용이 있어요"
+                    alert.informativeText = "가지는 제목과 목록만 가지로 보여 줍니다. 원본은 그대로 두고, 제목과 목록만 담은 복사본을 같은 폴더에 만들어 엽니다."
+                    alert.addButton(withTitle: "복사본으로 열기")
+                    alert.addButton(withTitle: "취소")
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    file = store.copyURL(for: file)
+                    let copy = Store.outline(from: text, title: file.deletingPathExtension().lastPathComponent)
+                    try copy.markdown.write(to: file, atomically: true, encoding: .utf8)
+                } else {
+                    try converted.markdown.write(to: file, atomically: true, encoding: .utf8)
+                }
+            }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "파일을 열 수 없어요"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            return
+        }
+
+        store.noteRecent(file)
+        let folder = file.deletingLastPathComponent()
+        let id = file.deletingPathExtension().lastPathComponent
+        guard pageReady else {
+            store.folder = folder
+            launchDoc = id
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        webView.callAsyncJavaScript("await window.gaji?.flush()", in: nil, in: .page) { [self] _ in
+            store.folder = folder
+            webView.callAsyncJavaScript("await window.gaji?.openDoc(id)", arguments: ["id": id], in: nil, in: .page) { _ in }
+        }
+    }
+
+    @objc private func openDocument() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.directoryURL = store.folder
+        panel.prompt = "열기"
+        panel.message = "마인드맵으로 열 마크다운 노트를 고르세요. ⌘⇧G로 경로를 붙여 넣을 수 있어요."
+        panel.beginSheetModal(for: window) { [self] response in
+            guard response == .OK, let url = panel.url else { return }
+            openFile(url)
+        }
+    }
+
+    @objc private func openRecent(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL { openFile(url) }
+    }
+
+    @objc private func clearRecent() { store.clearRecent() }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === recentMenu else { return }
+        menu.removeAllItems()
+        let files = store.recent
+        for file in files {
+            let item = menu.addItem(withTitle: file.deletingPathExtension().lastPathComponent, action: #selector(openRecent(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = file
+            item.toolTip = file.path
+        }
+        if files.isEmpty {
+            menu.addItem(withTitle: "최근 문서 없음", action: nil, keyEquivalent: "")
+        } else {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "목록 지우기", action: #selector(clearRecent), keyEquivalent: "").target = self
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     /// Let the page write any pending change before the process goes away.
@@ -169,6 +332,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let id = body["id"] as? String ?? ""
         do {
             switch op {
+            case "launch":
+                pageReady = true
+                replyHandler(launchDoc, nil)
+                launchDoc = ""
             case "list": replyHandler(store.list(), nil)
             case "read": replyHandler(try store.read(id), nil)
             case "write":
@@ -234,6 +401,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
         let file = submenu("파일")
         add(file, "새 마인드맵", #selector(newDocument), "n", target: self)
+        add(file, "열기…", #selector(openDocument), "o", target: self)
+        let recentItem = file.addItem(withTitle: "최근 문서 열기", action: nil, keyEquivalent: "")
+        recentItem.submenu = recentMenu
+        recentMenu.delegate = self
         file.addItem(.separator())
         add(file, "저장 폴더 바꾸기…", #selector(chooseFolder), target: self)
         add(file, "Finder에서 폴더 보기", #selector(revealFolder), target: self)

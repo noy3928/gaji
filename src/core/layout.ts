@@ -46,6 +46,20 @@ export function splitIndex(heights: number[]): number {
   return best
 }
 
+/**
+ * Where a main branch lands when it is dropped on empty canvas at `at`.
+ * `others` are the root's remaining children in order, with where they sit now.
+ * Returns the new position in the child list and how many branches are on the right.
+ */
+export function planRootDrop(others: { side: number; y: number }[], at: { x: number; y: number }) {
+  const right = others.filter((c) => c.side === 1)
+  const left = others.filter((c) => c.side === -1)
+  const above = (c: { y: number }) => c.y < at.y
+  return at.x >= 0
+    ? { index: right.filter(above).length, split: right.length + 1 }
+    : { index: right.length + left.filter(above).length, split: right.length }
+}
+
 export function layout(root: MNode, sizeOf: (id: string) => Size): Map<string, Placed> {
   const out = new Map<string, Placed>()
   const heights = new Map<string, number>()
@@ -92,7 +106,11 @@ export function layout(root: MNode, sizeOf: (id: string) => Size): Map<string, P
   out.set(root.id, { id: root.id, x: 0, y: 0, w: size.w, h: size.h, side: 0, depth: 0, branch: -1, parent: null })
 
   const kids = visibleChildren(root)
-  const k = splitIndex(kids.map((c) => heights.get(c.id)! + ROOT_GAP_Y))
+  // Sides the user pinned win; otherwise balance the two columns automatically.
+  const k =
+    root.split === undefined
+      ? splitIndex(kids.map((c) => heights.get(c.id)! + ROOT_GAP_Y))
+      : Math.max(0, Math.min(root.split, kids.length))
   const edge = size.w / 2 + ROOT_GAP_X
   column(kids.slice(0, k), edge, 0, 1, 1, ROOT_GAP_Y, root.id, (i) => i)
   column(kids.slice(k), -edge, 0, -1, 1, ROOT_GAP_Y, root.id, (i) => k + i)

@@ -201,12 +201,8 @@
 }
 
 .gj-label:empty::before {
-  content: '아이디어';
+  content: attr(data-placeholder);
   opacity: 0.4;
-}
-
-.gj-node[data-depth='0'] .gj-label:empty::before {
-  content: '주제';
 }
 
 .gj-label::selection {
