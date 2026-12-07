@@ -30,7 +30,7 @@ Notes that have `mindmap: true` in their properties open as a mind map automatic
 | `Space` or `F2` | Edit the selected node, keeping its text |
 | `Tab` | Add a child |
 | `Enter` | Add a sibling below (`Shift+Enter`: above) |
-| `Enter` / `Esc` while editing | Finish / cancel editing |
+| `Enter` or `Esc` while editing | Finish editing, keeping the text (`Cmd+Z` takes it back) |
 | Arrow keys | Move between nodes (while editing, `↑` `↓` move at once and `←` `→` move once the caret reaches the edge) |
 | `Option+↑` / `Option+↓` | Reorder among siblings |
 | `Backspace` / `Delete` | Delete the node and its branch |

@@ -958,13 +958,6 @@ export class MindMapView {
     if (this.doc.activeElement === it.label) this.selectLabel(it, 'all')
   }
 
-  private cancelEdit() {
-    if (this.mode !== 'editing' || !this.selectedId) return
-    const it = this.items.get(this.selectedId)
-    if (it) it.label.textContent = this.editIsNew ? '' : this.editOriginal
-    this.commitEdit()
-  }
-
   private onBeforeInput = (e: InputEvent) => {
     if (this.mode === 'editing') {
       if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') e.preventDefault()
@@ -1177,8 +1170,9 @@ export class MindMapView {
         e.preventDefault()
         this.commitEdit()
       } else if (e.key === 'Escape') {
+        // Leaves the text as typed, like Enter; ⌘Z takes it back.
         e.preventDefault()
-        this.cancelEdit()
+        this.commitEdit()
       } else if (e.key === 'Tab') {
         e.preventDefault()
         this.addChild()
