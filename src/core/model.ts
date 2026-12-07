@@ -10,6 +10,38 @@ export interface MNode {
    * on the left. Unset means the layout balances the two sides by itself.
    */
   split?: number
+  /** Set when the node is a Markdown heading (`## …`): its level. Unset for list items. */
+  heading?: number
+  /**
+   * Lines from the note that are not headings or list items — tables, paragraphs,
+   * code, blank lines — kept verbatim and written back right after this node's line.
+   * Unset for nodes created in the map.
+   */
+  trail?: string[]
+  /**
+   * The note's original line, written back verbatim while the node still reads the
+   * same: same text, task mark and list depth (or heading level).
+   */
+  source?: { text: string; line: string; depth?: number; task?: TaskMark }
+  /** List items: the bullet the note used (`-`, `*` or `+`). */
+  bullet?: string
+  /** Root only: everything about the document that is not the outline. */
+  doc?: DocInfo
+}
+
+export interface DocInfo {
+  /** Frontmatter lines between the `---` fences, or null when the note has none. */
+  frontmatter: string[] | null
+  /** Lines between the frontmatter and the `# Title`. */
+  lead: string[]
+  /** False when the note has no `# Title` line and the root shows a fallback (the file name). */
+  titled: boolean
+  /** The root's text when the note was read, to tell whether a fallback title was edited. */
+  readTitle: string
+  /** The `# Title` line as written. */
+  titleLine?: string
+  /** One level of list indentation, as the note writes it. */
+  indent: string
 }
 
 export type TaskMark = ' ' | 'x' | 'X'

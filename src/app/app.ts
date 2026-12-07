@@ -71,6 +71,8 @@ export class App {
   ) {
     mount.classList.add('ga')
     this.view = new MindMapView(mount, {
+      // The app lists a folder's mind maps by this property.
+      marker: true,
       onChange: (markdown, title) => this.changed(markdown, title),
       onOpenLink: (link) => void this.follow(link),
     })
@@ -168,7 +170,8 @@ export class App {
   }
 
   private show(markdown: string) {
-    this.view.setMarkdown(markdown)
+    // A note without a `# Title` shows its file name in the centre.
+    this.view.setMarkdown(markdown, this.docId ?? '')
     this.setTitle(this.view.title)
     this.updateZoom()
   }

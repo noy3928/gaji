@@ -290,6 +290,40 @@
   order: 1;
 }
 
+/* Content kept in the note but not shown in the map (a table, paragraphs, code). */
+.gj-extra {
+  display: none;
+  flex: none;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--gj-fill-1);
+  color: var(--gj-ink-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.gj-extra:not(:empty) {
+  display: block;
+}
+
+.gj-node[data-side='-1'] .gj-extra {
+  order: 2;
+}
+
+.gj-node.selected .gj-extra {
+  background: color-mix(in srgb, var(--gj-on-ink) 18%, transparent);
+  color: color-mix(in srgb, var(--gj-on-ink) 70%, transparent);
+}
+
+/* Long nodes (a diary paragraph) show three lines until selected. */
+.gj-node:not(.selected) .gj-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
 .gj-node[data-side='-1'] .gj-badge {
   order: 2;
 }

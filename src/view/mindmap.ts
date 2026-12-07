@@ -26,12 +26,31 @@ export interface MindMapStrings {
   addBranch: string
   /** Tooltip of a task's checkbox. */
   toggleTask: string
+  /** Marks for content the map keeps but cannot show: a table, other text, code. */
+  table: string
+  text: string
+  code: string
+  /** Tooltip of those marks. */
+  hiddenContent: string
 }
 
-const DEFAULT_STRINGS: MindMapStrings = { topic: '주제', idea: '아이디어', addBranch: '가지 추가 (Tab)', toggleTask: '완료 표시 (⌘L)' }
+const DEFAULT_STRINGS: MindMapStrings = {
+  topic: '주제',
+  idea: '아이디어',
+  addBranch: '가지 추가 (Tab)',
+  toggleTask: '완료 표시 (⌘L)',
+  table: '표',
+  text: '글',
+  code: '코드',
+  hiddenContent: '마크다운에서 볼 수 있는 내용',
+}
 
 export interface MindMapOptions {
   markdown?: string
+  /** Centre text for a note that has no `# Title` (usually the file name). */
+  fallbackTitle?: string
+  /** When saving, make sure the note says `mindmap: true`. */
+  marker?: boolean
   strings?: Partial<MindMapStrings>
   /** Called when a link inside a node is followed. */
   onOpenLink?: (link: Link) => void
@@ -45,6 +64,7 @@ interface Item {
   label: HTMLSpanElement
   check: HTMLElement
   badge: HTMLElement
+  extra: HTMLElement
   path: SVGPathElement
   sig: string
   /** What the label currently shows: 'r' + raw text, or 'p' + text rendered with links. */
@@ -175,15 +195,15 @@ export class MindMapView {
     this.width = this.el.clientWidth
     this.height = this.el.clientHeight
 
-    this.setMarkdown(opts.markdown ?? '# \n')
+    this.setMarkdown(opts.markdown ?? '# \n', opts.fallbackTitle)
   }
 
   // ───────────────────────── public API ─────────────────────────
 
-  setMarkdown(markdown: string) {
+  setMarkdown(markdown: string, fallbackTitle = this.opts.fallbackTitle) {
     this.mode = 'armed'
     this.editIsNew = false
-    this.root = parseMarkdown(markdown)
+    this.root = parseMarkdown(markdown, fallbackTitle)
     for (const it of this.items.values()) this.dispose(it)
     this.items.clear()
     this.undoStack = []
@@ -196,7 +216,7 @@ export class MindMapView {
   }
 
   getMarkdown() {
-    return toMarkdown(this.root)
+    return toMarkdown(this.root, { marker: this.opts.marker })
   }
 
   get title() {
@@ -287,15 +307,18 @@ export class MindMapView {
     label.textContent = node.text
     const badge = this.make('b')
     badge.className = 'gj-badge'
+    const extra = this.make('span')
+    extra.className = 'gj-extra'
+    extra.title = this.strings.hiddenContent
     const add = this.make('span')
     add.className = 'gj-add'
     add.title = this.strings.addBranch
-    el.append(dot, check, label, badge, add)
+    el.append(dot, check, label, extra, badge, add)
     this.nodes.append(el)
     const path = this.doc.createElementNS(SVG_NS, 'path')
     this.edges.append(path)
     const item: Item = {
-      node, el, label, check, badge, path,
+      node, el, label, check, badge, extra, path,
       sig: '', shown: 'r' + node.text, w: 0, h: 0,
       x: new Spring(0), y: new Spring(0), o: new Spring(0, 0.005),
       placed: { id: node.id, x: 0, y: 0, w: 0, h: 0, side: 0, depth: 0, branch: -1, parent: null },
@@ -303,6 +326,15 @@ export class MindMapView {
     }
     this.items.set(node.id, item)
     return item
+  }
+
+  /** A short mark for what this node carries that the map cannot show, such as a table. */
+  private extraMark(node: MNode) {
+    const lines = (node.trail ?? []).filter((l) => l.trim())
+    if (!lines.length) return ''
+    if (lines.some((l) => /^\s*(```|~~~)/.test(l))) return this.strings.code
+    if (lines.every((l) => /^\s*\|/.test(l))) return this.strings.table
+    return this.strings.text
   }
 
   private renderLabel(it: Item, raw: boolean) {
@@ -349,7 +381,8 @@ export class MindMapView {
       const hidden = node.collapsed ? countDescendants(node) : 0
       const level = String(Math.min(depth, 2))
       const task = node.task === undefined ? '' : isDone(node) ? 'done' : 'todo'
-      const sig = `${level}|${hidden}|${task}|${editingThis ? 'e' + it.label.textContent : it.shown}`
+      const extra = this.extraMark(node)
+      const sig = `${level}|${hidden}|${task}|${extra}|${editingThis ? 'e' + it.label.textContent : it.shown}`
       if (sig !== it.sig) {
         it.sig = sig
         it.el.dataset.depth = level
@@ -357,6 +390,7 @@ export class MindMapView {
         else delete it.el.dataset.task
         it.label.dataset.placeholder = depth === 0 ? this.strings.topic : this.strings.idea
         it.badge.textContent = hidden ? String(hidden) : ''
+        it.extra.textContent = extra
         it.w = it.el.offsetWidth
         it.h = it.el.offsetHeight
       }
@@ -968,7 +1002,7 @@ export class MindMapView {
   }
 
   private emit() {
-    this.opts.onChange?.(toMarkdown(this.root), this.root.text)
+    this.opts.onChange?.(this.getMarkdown(), this.root.text)
   }
 
   /** Runs a structural change with undo, re-layout and change notification. */
@@ -999,14 +1033,17 @@ export class MindMapView {
     this.emit()
   }
 
-  private insert(parentId: string, index?: number, side?: 1 | -1, task = false) {
+  private insert(parentId: string, index?: number, side?: 1 | -1, like?: MNode) {
     this.commitEdit()
     const parent = findNode(this.root, parentId)
     if (!parent) return
     this.snapshot()
     parent.collapsed = false
     const node = createNode('')
-    if (task) node.task = ' '
+    // The next item of a to-do list is a to-do, the next section a section.
+    if (like?.task !== undefined) node.task = ' '
+    if (like?.heading !== undefined) node.heading = like.heading
+    else if (like?.bullet) node.bullet = like.bullet
     let at = index ?? parent.children.length
     const split = this.root.split
     if (parent === this.root && split !== undefined) {
@@ -1035,9 +1072,7 @@ export class MindMapView {
     if (!parent) return this.insert(this.root.id)
     const at = parent.children.findIndex((c) => c.id === id)
     const side = this.placed.get(id)?.side === -1 ? -1 : 1
-    // The next item of a to-do list is a to-do too.
-    const task = findNode(this.root, id)?.task !== undefined
-    this.insert(parent.id, before ? at : at + 1, side, task)
+    this.insert(parent.id, before ? at : at + 1, side, findNode(this.root, id) ?? undefined)
   }
 
   private deleteSelected() {
@@ -1066,7 +1101,7 @@ export class MindMapView {
     this.mutate(() => {
       // Looked up inside: committing an edit first may have changed the tree.
       const node = findNode(this.root, id)
-      if (!node || node === this.root || (remove && node.task === undefined)) return false
+      if (!node || node === this.root || node.heading !== undefined || (remove && node.task === undefined)) return false
       if (remove) delete node.task
       else node.task = node.task === ' ' ? 'x' : ' '
     })
