@@ -316,11 +316,11 @@
   color: color-mix(in srgb, var(--gj-on-ink) 70%, transparent);
 }
 
-/* Long nodes (a diary paragraph) show three lines until selected. */
+/* Long nodes (a diary paragraph) show six lines until selected. */
 .gj-node:not(.selected) .gj-label {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 6;
   overflow: hidden;
 }
 

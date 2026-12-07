@@ -85,7 +85,7 @@ Saving only rewrites the lines you changed in the map. Untouched lines, includin
 ## Limitations
 
 - Desktop only.
-- Each node is a single line. Line breaks inside a node are saved as spaces. Long nodes show three lines until selected.
+- Each node is a single line. Line breaks inside a node are saved as spaces. Long nodes show six lines until selected.
 - In a section, list items are saved before sub-headings, because in Markdown anything after a heading belongs to it.
 - Collapsed branches are not saved; they expand again when the note is reopened.
 - Obsidian's own zoom shortcuts (`Cmd+0`, `Cmd+=`, `Cmd+-`) may take precedence over the map's. Use pinch to zoom.
