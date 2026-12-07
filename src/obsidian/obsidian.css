@@ -1,0 +1,27 @@
+/*
+ * Inside Obsidian the map follows Obsidian's own theme, not the system's:
+ * the app may be dark while macOS is light, or the other way round.
+ */
+.theme-light .gj {
+  --gj-bg: #f7f7f5;
+  --gj-ink: #1d1d1f;
+  --gj-ink-2: rgba(29, 29, 31, 0.56);
+  --gj-ink-3: rgba(29, 29, 31, 0.3);
+  --gj-fill-1: rgba(29, 29, 31, 0.05);
+  --gj-fill-2: rgba(29, 29, 31, 0.09);
+  --gj-fill-3: rgba(29, 29, 31, 0.14);
+  --gj-on-ink: #ffffff;
+  --gj-edge-opacity: 0.2;
+}
+
+.theme-dark .gj {
+  --gj-bg: #161617;
+  --gj-ink: #f5f5f7;
+  --gj-ink-2: rgba(245, 245, 247, 0.6);
+  --gj-ink-3: rgba(245, 245, 247, 0.32);
+  --gj-fill-1: rgba(245, 245, 247, 0.07);
+  --gj-fill-2: rgba(245, 245, 247, 0.12);
+  --gj-fill-3: rgba(245, 245, 247, 0.18);
+  --gj-on-ink: #161617;
+  --gj-edge-opacity: 0.26;
+}

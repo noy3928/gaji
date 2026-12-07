@@ -31,10 +31,11 @@ Notes that have `mindmap: true` in their properties open as a mind map automatic
 | `Tab` | Add a child |
 | `Enter` | Add a sibling below (`Shift+Enter`: above) |
 | `Enter` / `Esc` while editing | Finish / cancel editing |
-| Arrow keys | Move between nodes |
+| Arrow keys | Move between nodes (while editing, `↑` `↓` move at once and `←` `→` move once the caret reaches the edge) |
 | `Option+↑` / `Option+↓` | Reorder among siblings |
 | `Backspace` / `Delete` | Delete the node and its branch |
 | `Cmd+/` | Collapse or expand |
+| `Cmd+L` | Add a checkbox or tick it (`Cmd+Shift+L`: remove the checkbox) |
 | `Cmd+Enter` | Follow the first link in the node |
 | `Cmd+Z` / `Cmd+Shift+Z` | Undo / redo |
 

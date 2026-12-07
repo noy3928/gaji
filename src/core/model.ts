@@ -3,11 +3,23 @@ export interface MNode {
   text: string
   children: MNode[]
   collapsed?: boolean
+  /** A Markdown task item (`- [ ] …` / `- [x] …`): the mark between the brackets. Unset for plain items. */
+  task?: TaskMark
   /**
    * Root only. How many of the root's children sit on the right; the rest sit
    * on the left. Unset means the layout balances the two sides by itself.
    */
   split?: number
+}
+
+export type TaskMark = ' ' | 'x' | 'X'
+
+export const isDone = (node: MNode) => node.task !== undefined && node.task !== ' '
+
+/** Splits a leading `[ ]` / `[x]` off a list item's text. */
+export function splitTask(text: string): { task?: TaskMark; text: string } {
+  const m = /^\[([ xX])\](?:\s+|$)(.*)$/.exec(text)
+  return m ? { task: m[1] as TaskMark, text: m[2] } : { text }
 }
 
 let seq = 0

@@ -32,6 +32,25 @@ describe('markdown', () => {
   it('survives an empty document', () => {
     expect(parseMarkdown('').text).toBe('')
   })
+
+  it('reads task items as checkboxes and writes them back unchanged', () => {
+    const tasks = '---\nmindmap: true\n---\n\n# 오늘\n\n- 일\n\t- [ ] 할 것\n\t- [x] 한 것\n\t- [X] 대문자\n\t- [ ] \n\t- [-] 그대로\n'
+    const root = parseMarkdown(tasks)
+    const items = root.children[0].children
+    expect(items.map((n) => [n.task, n.text])).toEqual([
+      [' ', '할 것'],
+      ['x', '한 것'],
+      ['X', '대문자'],
+      [' ', ''],
+      [undefined, '[-] 그대로'],
+    ])
+    expect(root.children[0].task).toBeUndefined()
+    expect(toMarkdown(root)).toBe(tasks)
+  })
+
+  it('does not treat brackets inside the text as a task', () => {
+    expect(parseMarkdown('# R\n\n- 메모 [ ] 중간\n- [링크](x)\n').children.map((n) => n.task)).toEqual([undefined, undefined])
+  })
 })
 
 describe('model', () => {

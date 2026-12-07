@@ -12,6 +12,7 @@ const en = {
   topic: 'Topic',
   idea: 'Idea',
   addBranch: 'Add branch (Tab)',
+  toggleTask: 'Mark done (⌘L)',
 }
 
 const ko: typeof en = {
@@ -25,6 +26,7 @@ const ko: typeof en = {
   topic: '주제',
   idea: '아이디어',
   addBranch: '가지 추가 (Tab)',
+  toggleTask: '완료 표시 (⌘L)',
 }
 
 /** Interface text in Obsidian's language: Korean when Obsidian is set to Korean, English otherwise. */

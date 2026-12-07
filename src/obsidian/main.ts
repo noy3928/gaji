@@ -52,7 +52,7 @@ class GajiView extends TextFileView {
       this.data = data
       this.map = new MindMapView(this.contentEl, {
         markdown,
-        strings: { topic: t.topic, idea: t.idea, addBranch: t.addBranch },
+        strings: { topic: t.topic, idea: t.idea, addBranch: t.addBranch, toggleTask: t.toggleTask },
         onChange: (next) => {
           this.data = toFile(next, this.data)
           this.requestSave()

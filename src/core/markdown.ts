@@ -1,4 +1,4 @@
-import { createNode, type MNode } from './model'
+import { createNode, splitTask, type MNode } from './model'
 
 /**
  * A mind map is stored as a plain Markdown outline, so the file stays readable
@@ -22,7 +22,8 @@ export function toMarkdown(root: MNode): string {
   if (root.split !== undefined) lines.push(`mindmap-split: ${root.split}`)
   lines.push('---', '', `# ${oneLine(root.text)}`, '')
   const walk = (node: MNode, depth: number) => {
-    lines.push(`${'\t'.repeat(depth)}- ${oneLine(node.text)}`)
+    const task = node.task === undefined ? '' : `[${node.task}] `
+    lines.push(`${'\t'.repeat(depth)}- ${task}${oneLine(node.text)}`)
     node.children.forEach((c) => walk(c, depth + 1))
   }
   root.children.forEach((c) => walk(c, 0))
@@ -70,7 +71,9 @@ export function parseMarkdown(markdown: string): MNode {
     if (item) {
       const indent = [...item[1]].reduce((n, ch) => n + (ch === '\t' ? 4 : 1), 0)
       while (list.length && list[list.length - 1].indent >= indent) list.pop()
-      const node = createNode(item[2].trim())
+      const { task, text } = splitTask(item[2].trim())
+      const node = createNode(text)
+      if (task !== undefined) node.task = task
       ;(list.length ? list[list.length - 1].node : base()).children.push(node)
       list.push({ indent, node })
     }
