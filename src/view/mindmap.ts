@@ -923,6 +923,33 @@ export class MindMapView {
     return rest.toString().length === 0
   }
 
+  /**
+   * Whether the caret is on the first or last visual line of the label being edited,
+   * so ↑/↓ move through a long node's lines before leaving it.
+   */
+  private caretOnLine(edge: 'first' | 'last') {
+    const it = this.selectedId ? this.items.get(this.selectedId) : null
+    const sel = this.doc.getSelection()
+    if (!it || !sel || !sel.rangeCount) return true
+    const range = sel.getRangeAt(0).cloneRange()
+    if (!it.label.contains(range.startContainer)) return true
+    range.collapse(edge === 'first')
+    const lines = this.doc.createRange()
+    lines.selectNodeContents(it.label)
+    const all = lines.getClientRects()
+    if (all.length < 2 && it.label.getClientRects().length) {
+      const box = it.label.getBoundingClientRect()
+      const line = parseFloat(this.win.getComputedStyle(it.label).lineHeight) || 20
+      if (box.height < line * 1.5) return true // a single line
+    }
+    const caret = range.getClientRects()[0] ?? range.getBoundingClientRect()
+    // At a line break the caret may have no box; then only the very edge of the text counts.
+    if (!caret || !caret.height) return this.caretAt(edge === 'first' ? 'start' : 'end')
+    const box = it.label.getBoundingClientRect()
+    const half = caret.height / 2
+    return edge === 'first' ? caret.top - box.top < half : box.bottom - caret.bottom < half
+  }
+
   /** Ends editing. A brand-new node left empty simply disappears again. */
   private commitEdit() {
     if (this.mode !== 'editing') return
@@ -1151,11 +1178,14 @@ export class MindMapView {
     if (!findNode(this.root, next)) return
     this.select(next)
     this.reveal(next)
-    if (editing) this.beginEdit(key === 'ArrowRight' ? 'start' : 'end')
+    // Entering a node going right or down puts the caret at its start, going left or up at its end,
+    // so a long node is walked through line by line in the direction of travel.
+    if (editing) this.beginEdit(key === 'ArrowRight' || key === 'ArrowDown' ? 'start' : 'end')
   }
 
   private leavesLabel(key: string) {
-    if (key === 'ArrowUp' || key === 'ArrowDown') return this.neighbor(key).next !== null
+    if (key === 'ArrowUp') return this.caretOnLine('first') && this.neighbor(key).next !== null
+    if (key === 'ArrowDown') return this.caretOnLine('last') && this.neighbor(key).next !== null
     if (key === 'ArrowLeft') return this.caretAt('start') && this.neighbor(key).next !== null
     if (key === 'ArrowRight') return this.caretAt('end') && this.neighbor(key).next !== null
     return false
@@ -1180,7 +1210,7 @@ export class MindMapView {
         e.preventDefault()
         if (this.selectedId) this.toggleTask(this.selectedId, e.shiftKey)
       } else if (!mod && !e.altKey && !e.shiftKey && this.leavesLabel(e.key)) {
-        // Up/Down always leave the label; Left/Right only once the caret is at that edge.
+        // Up/Down leave the label from its first/last line; Left/Right from its first/last character.
         e.preventDefault()
         this.navigate(e.key, true)
       }
