@@ -175,7 +175,7 @@
 .gj-label {
   display: block;
   min-width: 1px;
-  max-width: 280px;
+  max-width: 320px;
   outline: none;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -316,11 +316,11 @@
   color: color-mix(in srgb, var(--gj-on-ink) 70%, transparent);
 }
 
-/* Long nodes (a diary paragraph) show six lines until selected. */
+/* Long nodes (a diary paragraph) show ten lines until selected. */
 .gj-node:not(.selected) .gj-label {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
+  -webkit-line-clamp: 10;
   overflow: hidden;
 }
 
