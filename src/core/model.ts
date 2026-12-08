@@ -3,11 +3,55 @@ export interface MNode {
   text: string
   children: MNode[]
   collapsed?: boolean
+  /** A Markdown task item (`- [ ] …` / `- [x] …`): the mark between the brackets. Unset for plain items. */
+  task?: TaskMark
   /**
    * Root only. How many of the root's children sit on the right; the rest sit
    * on the left. Unset means the layout balances the two sides by itself.
    */
   split?: number
+  /** Set when the node is a Markdown heading (`## …`): its level. Unset for list items. */
+  heading?: number
+  /**
+   * Lines from the note that are not headings or list items — tables, paragraphs,
+   * code, blank lines — kept verbatim and written back right after this node's line.
+   * Unset for nodes created in the map.
+   */
+  trail?: string[]
+  /**
+   * The note's original line, written back verbatim while the node still reads the
+   * same: same text, task mark and list depth (or heading level).
+   */
+  source?: { text: string; line: string; depth?: number; task?: TaskMark }
+  /** List items: the bullet the note used (`-`, `*` or `+`). */
+  bullet?: string
+  /** Root only: everything about the document that is not the outline. */
+  doc?: DocInfo
+}
+
+export interface DocInfo {
+  /** Frontmatter lines between the `---` fences, or null when the note has none. */
+  frontmatter: string[] | null
+  /** Lines between the frontmatter and the `# Title`. */
+  lead: string[]
+  /** False when the note has no `# Title` line and the root shows a fallback (the file name). */
+  titled: boolean
+  /** The root's text when the note was read, to tell whether a fallback title was edited. */
+  readTitle: string
+  /** The `# Title` line as written. */
+  titleLine?: string
+  /** One level of list indentation, as the note writes it. */
+  indent: string
+}
+
+export type TaskMark = ' ' | 'x' | 'X'
+
+export const isDone = (node: MNode) => node.task !== undefined && node.task !== ' '
+
+/** Splits a leading `[ ]` / `[x]` off a list item's text. */
+export function splitTask(text: string): { task?: TaskMark; text: string } {
+  const m = /^\[([ xX])\](?:\s+|$)(.*)$/.exec(text)
+  return m ? { task: m[1] as TaskMark, text: m[2] } : { text }
 }
 
 let seq = 0

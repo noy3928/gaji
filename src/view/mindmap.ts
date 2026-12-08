@@ -7,8 +7,10 @@ import {
   createNode,
   findNode,
   findParent,
+  isDone,
   moveNode,
   removeNode,
+  splitTask,
   subtreeIds,
   type MNode,
 } from '../core/model'
@@ -22,12 +24,33 @@ export interface MindMapStrings {
   idea: string
   /** Tooltip of the "+" handle. */
   addBranch: string
+  /** Tooltip of a task's checkbox. */
+  toggleTask: string
+  /** Marks for content the map keeps but cannot show: a table, other text, code. */
+  table: string
+  text: string
+  code: string
+  /** Tooltip of those marks. */
+  hiddenContent: string
 }
 
-const DEFAULT_STRINGS: MindMapStrings = { topic: '주제', idea: '아이디어', addBranch: '가지 추가 (Tab)' }
+const DEFAULT_STRINGS: MindMapStrings = {
+  topic: '주제',
+  idea: '아이디어',
+  addBranch: '가지 추가 (Tab)',
+  toggleTask: '완료 표시 (⌘L)',
+  table: '표',
+  text: '글',
+  code: '코드',
+  hiddenContent: '마크다운에서 볼 수 있는 내용',
+}
 
 export interface MindMapOptions {
   markdown?: string
+  /** Centre text for a note that has no `# Title` (usually the file name). */
+  fallbackTitle?: string
+  /** When saving, make sure the note says `mindmap: true`. */
+  marker?: boolean
   strings?: Partial<MindMapStrings>
   /** Called when a link inside a node is followed. */
   onOpenLink?: (link: Link) => void
@@ -39,7 +62,9 @@ interface Item {
   node: MNode
   el: HTMLDivElement
   label: HTMLSpanElement
+  check: HTMLElement
   badge: HTMLElement
+  extra: HTMLElement
   path: SVGPathElement
   sig: string
   /** What the label currently shows: 'r' + raw text, or 'p' + text rendered with links. */
@@ -81,7 +106,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const BRANCH_HUES = [28, 75, 150, 215, 262, 305, 350]
 const branchColor = (branch: number) => `oklch(0.68 0.13 ${BRANCH_HUES[branch % BRANCH_HUES.length]})`
 const SHORTCUT_KEYS: Record<string, string> = {
-  KeyZ: 'z', Slash: '/', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
+  KeyZ: 'z', KeyL: 'l', Slash: '/', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
 }
 const MIN_SCALE = 0.25
 const MAX_SCALE = 2.5
@@ -170,15 +195,15 @@ export class MindMapView {
     this.width = this.el.clientWidth
     this.height = this.el.clientHeight
 
-    this.setMarkdown(opts.markdown ?? '# \n')
+    this.setMarkdown(opts.markdown ?? '# \n', opts.fallbackTitle)
   }
 
   // ───────────────────────── public API ─────────────────────────
 
-  setMarkdown(markdown: string) {
+  setMarkdown(markdown: string, fallbackTitle = this.opts.fallbackTitle) {
     this.mode = 'armed'
     this.editIsNew = false
-    this.root = parseMarkdown(markdown)
+    this.root = parseMarkdown(markdown, fallbackTitle)
     for (const it of this.items.values()) this.dispose(it)
     this.items.clear()
     this.undoStack = []
@@ -191,7 +216,7 @@ export class MindMapView {
   }
 
   getMarkdown() {
-    return toMarkdown(this.root)
+    return toMarkdown(this.root, { marker: this.opts.marker })
   }
 
   get title() {
@@ -273,21 +298,27 @@ export class MindMapView {
     el.dataset.id = node.id
     const dot = this.make('i')
     dot.className = 'gj-dot'
+    const check = this.make('span')
+    check.className = 'gj-check'
+    check.title = this.strings.toggleTask
     const label = this.make('span')
     label.className = 'gj-label'
     label.spellcheck = false
     label.textContent = node.text
     const badge = this.make('b')
     badge.className = 'gj-badge'
+    const extra = this.make('span')
+    extra.className = 'gj-extra'
+    extra.title = this.strings.hiddenContent
     const add = this.make('span')
     add.className = 'gj-add'
     add.title = this.strings.addBranch
-    el.append(dot, label, badge, add)
+    el.append(dot, check, label, extra, badge, add)
     this.nodes.append(el)
     const path = this.doc.createElementNS(SVG_NS, 'path')
     this.edges.append(path)
     const item: Item = {
-      node, el, label, badge, path,
+      node, el, label, check, badge, extra, path,
       sig: '', shown: 'r' + node.text, w: 0, h: 0,
       x: new Spring(0), y: new Spring(0), o: new Spring(0, 0.005),
       placed: { id: node.id, x: 0, y: 0, w: 0, h: 0, side: 0, depth: 0, branch: -1, parent: null },
@@ -295,6 +326,15 @@ export class MindMapView {
     }
     this.items.set(node.id, item)
     return item
+  }
+
+  /** A short mark for what this node carries that the map cannot show, such as a table. */
+  private extraMark(node: MNode) {
+    const lines = (node.trail ?? []).filter((l) => l.trim())
+    if (!lines.length) return ''
+    if (lines.some((l) => /^\s*(```|~~~)/.test(l))) return this.strings.code
+    if (lines.every((l) => /^\s*\|/.test(l))) return this.strings.table
+    return this.strings.text
   }
 
   private renderLabel(it: Item, raw: boolean) {
@@ -340,12 +380,17 @@ export class MindMapView {
       if (!editingThis) this.renderLabel(it, node.id === this.selectedId)
       const hidden = node.collapsed ? countDescendants(node) : 0
       const level = String(Math.min(depth, 2))
-      const sig = `${level}|${hidden}|${editingThis ? 'e' + it.label.textContent : it.shown}`
+      const task = node.task === undefined ? '' : isDone(node) ? 'done' : 'todo'
+      const extra = this.extraMark(node)
+      const sig = `${level}|${hidden}|${task}|${extra}|${editingThis ? 'e' + it.label.textContent : it.shown}`
       if (sig !== it.sig) {
         it.sig = sig
         it.el.dataset.depth = level
+        if (task) it.el.dataset.task = task
+        else delete it.el.dataset.task
         it.label.dataset.placeholder = depth === 0 ? this.strings.topic : this.strings.idea
         it.badge.textContent = hidden ? String(hidden) : ''
+        it.extra.textContent = extra
         it.w = it.el.offsetWidth
         it.h = it.el.offsetHeight
       }
@@ -605,6 +650,12 @@ export class MindMapView {
         this.addChild()
         return
       }
+      if (target.closest('.gj-check')) {
+        // Ticking a box leaves the selection where it was, so a list can be checked off in a row.
+        e.preventDefault()
+        this.toggleTask(id)
+        return
+      }
       if (this.mode === 'editing' && id === this.selectedId) return // let the caret follow the click
       e.preventDefault()
       if (target.closest('.gj-badge') || e.altKey) {
@@ -838,16 +889,16 @@ export class MindMapView {
     this.selectLabel(it, 'all')
   }
 
-  private selectLabel(it: Item, how: 'all' | 'end') {
+  private selectLabel(it: Item, how: 'all' | 'start' | 'end') {
     const range = this.doc.createRange()
     range.selectNodeContents(it.label)
-    if (how === 'end') range.collapse(false)
+    if (how !== 'all') range.collapse(how === 'start')
     const sel = this.doc.getSelection()
     sel?.removeAllRanges()
     sel?.addRange(range)
   }
 
-  private beginEdit(caret: 'keep' | 'end') {
+  private beginEdit(caret: 'keep' | 'start' | 'end') {
     const it = this.selectedId ? this.items.get(this.selectedId) : null
     if (!it || this.mode === 'editing') return
     if (!this.editIsNew) this.snapshot()
@@ -855,7 +906,21 @@ export class MindMapView {
     this.mode = 'editing'
     it.el.classList.add('editing')
     if (this.doc.activeElement !== it.label) it.label.focus({ preventScroll: true })
-    if (caret === 'end') this.selectLabel(it, 'end')
+    if (caret !== 'keep') this.selectLabel(it, caret)
+  }
+
+  /** Whether the caret sits, collapsed, at the very start or end of the label being edited. */
+  private caretAt(edge: 'start' | 'end') {
+    const it = this.selectedId ? this.items.get(this.selectedId) : null
+    const sel = this.doc.getSelection()
+    if (!it || !sel || !sel.rangeCount || !sel.isCollapsed) return false
+    const caret = sel.getRangeAt(0)
+    if (!it.label.contains(caret.startContainer)) return false
+    const rest = this.doc.createRange()
+    rest.selectNodeContents(it.label)
+    if (edge === 'start') rest.setEnd(caret.startContainer, caret.startOffset)
+    else rest.setStart(caret.startContainer, caret.startOffset)
+    return rest.toString().length === 0
   }
 
   /** Ends editing. A brand-new node left empty simply disappears again. */
@@ -868,7 +933,13 @@ export class MindMapView {
     this.editIsNew = false
     if (!it || !id) return
     it.el.classList.remove('editing')
-    const text = oneLine(it.label.textContent)
+    let text = oneLine(it.label.textContent)
+    // Typing `[ ] ` in front of a branch turns it into a task, as it would in the note.
+    const typed = id === this.root.id ? null : splitTask(text)
+    if (typed?.task !== undefined) {
+      text = typed.text
+      it.node.task = typed.task
+    }
 
     if (wasNew && !text && id !== this.root.id) {
       const parent = findParent(this.root, id)
@@ -885,13 +956,6 @@ export class MindMapView {
     else this.emit()
     this.sync()
     if (this.doc.activeElement === it.label) this.selectLabel(it, 'all')
-  }
-
-  private cancelEdit() {
-    if (this.mode !== 'editing' || !this.selectedId) return
-    const it = this.items.get(this.selectedId)
-    if (it) it.label.textContent = this.editIsNew ? '' : this.editOriginal
-    this.commitEdit()
   }
 
   private onBeforeInput = (e: InputEvent) => {
@@ -931,7 +995,7 @@ export class MindMapView {
   }
 
   private emit() {
-    this.opts.onChange?.(toMarkdown(this.root), this.root.text)
+    this.opts.onChange?.(this.getMarkdown(), this.root.text)
   }
 
   /** Runs a structural change with undo, re-layout and change notification. */
@@ -962,13 +1026,17 @@ export class MindMapView {
     this.emit()
   }
 
-  private insert(parentId: string, index?: number, side?: 1 | -1) {
+  private insert(parentId: string, index?: number, side?: 1 | -1, like?: MNode) {
     this.commitEdit()
     const parent = findNode(this.root, parentId)
     if (!parent) return
     this.snapshot()
     parent.collapsed = false
     const node = createNode('')
+    // The next item of a to-do list is a to-do, the next section a section.
+    if (like?.task !== undefined) node.task = ' '
+    if (like?.heading !== undefined) node.heading = like.heading
+    else if (like?.bullet) node.bullet = like.bullet
     let at = index ?? parent.children.length
     const split = this.root.split
     if (parent === this.root && split !== undefined) {
@@ -997,7 +1065,7 @@ export class MindMapView {
     if (!parent) return this.insert(this.root.id)
     const at = parent.children.findIndex((c) => c.id === id)
     const side = this.placed.get(id)?.side === -1 ? -1 : 1
-    this.insert(parent.id, before ? at : at + 1, side)
+    this.insert(parent.id, before ? at : at + 1, side, findNode(this.root, id) ?? undefined)
   }
 
   private deleteSelected() {
@@ -1021,6 +1089,17 @@ export class MindMapView {
     this.sync()
   }
 
+  /** Plain → open task, open ⇄ done. With `remove`, a task goes back to a plain branch. */
+  private toggleTask(id: string, remove = false) {
+    this.mutate(() => {
+      // Looked up inside: committing an edit first may have changed the tree.
+      const node = findNode(this.root, id)
+      if (!node || node === this.root || node.heading !== undefined || (remove && node.task === undefined)) return false
+      if (remove) delete node.task
+      else node.task = node.task === ' ' ? 'x' : ' '
+    })
+  }
+
   private nudge(delta: number) {
     const id = this.selectedId
     const parent = id ? findParent(this.root, id) : null
@@ -1034,35 +1113,52 @@ export class MindMapView {
 
   // ───────────────────────── keyboard ─────────────────────────
 
-  private navigate(key: string) {
+  /** The node an arrow key leads to from the selection, and a collapsed branch that must open first. */
+  private neighbor(key: string): { next: string | null; expand: string | null } {
     const id = this.selectedId
-    if (!id) return this.select(this.root.id)
-    const here = this.placed.get(id)
-    const node = findNode(this.root, id)
-    if (!here || !node) return
-    let next: string | null = null
+    const here = id ? this.placed.get(id) : null
+    const node = id ? findNode(this.root, id) : null
+    if (!id || !here || !node) return { next: null, expand: null }
 
     if (key === 'ArrowLeft' || key === 'ArrowRight') {
       const dir = key === 'ArrowRight' ? 1 : -1
       if (here.side === 0) {
-        next = node.children.find((c) => this.placed.get(c.id)?.side === dir)?.id ?? null
-      } else if (dir === here.side) {
-        if (node.collapsed && node.children.length) this.toggleCollapse(id)
-        next = node.children[0]?.id ?? null
-      } else {
-        next = here.parent
+        return { next: node.children.find((c) => this.placed.get(c.id)?.side === dir)?.id ?? null, expand: null }
       }
-    } else {
-      const column = [...this.placed.values()]
-        .filter((p) => p.side === here.side && p.depth === here.depth)
-        .sort((a, b) => a.y - b.y)
-      const at = column.findIndex((p) => p.id === id)
-      next = column[at + (key === 'ArrowDown' ? 1 : -1)]?.id ?? null
+      if (dir === here.side) {
+        const first = node.children[0]?.id ?? null
+        return { next: first, expand: first && node.collapsed ? id : null }
+      }
+      return { next: here.parent, expand: null }
     }
-    if (next) {
-      this.select(next)
-      this.reveal(next)
-    }
+    const column = [...this.placed.values()]
+      .filter((p) => p.side === here.side && p.depth === here.depth)
+      .sort((a, b) => a.y - b.y)
+    const at = column.findIndex((p) => p.id === id)
+    return { next: column[at + (key === 'ArrowDown' ? 1 : -1)]?.id ?? null, expand: null }
+  }
+
+  /**
+   * Moves the selection with an arrow key. From editing, the caret travels along:
+   * it lands on the side of the next label it arrived from, so typing just goes on.
+   */
+  private navigate(key: string, editing = false) {
+    if (!this.selectedId) return this.select(this.root.id)
+    const { next, expand } = this.neighbor(key)
+    if (!next) return
+    this.commitEdit()
+    if (expand) this.toggleCollapse(expand)
+    if (!findNode(this.root, next)) return
+    this.select(next)
+    this.reveal(next)
+    if (editing) this.beginEdit(key === 'ArrowRight' ? 'start' : 'end')
+  }
+
+  private leavesLabel(key: string) {
+    if (key === 'ArrowUp' || key === 'ArrowDown') return this.neighbor(key).next !== null
+    if (key === 'ArrowLeft') return this.caretAt('start') && this.neighbor(key).next !== null
+    if (key === 'ArrowRight') return this.caretAt('end') && this.neighbor(key).next !== null
+    return false
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -1074,11 +1170,19 @@ export class MindMapView {
         e.preventDefault()
         this.commitEdit()
       } else if (e.key === 'Escape') {
+        // Leaves the text as typed, like Enter; ⌘Z takes it back.
         e.preventDefault()
-        this.cancelEdit()
+        this.commitEdit()
       } else if (e.key === 'Tab') {
         e.preventDefault()
         this.addChild()
+      } else if (mod && SHORTCUT_KEYS[e.code] === 'l') {
+        e.preventDefault()
+        if (this.selectedId) this.toggleTask(this.selectedId, e.shiftKey)
+      } else if (!mod && !e.altKey && !e.shiftKey && this.leavesLabel(e.key)) {
+        // Up/Down always leave the label; Left/Right only once the caret is at that edge.
+        e.preventDefault()
+        this.navigate(e.key, true)
       }
       return
     }
@@ -1097,6 +1201,7 @@ export class MindMapView {
       }
       const action: Record<string, () => void> = {
         z: () => (e.shiftKey ? this.redo() : this.undo()),
+        l: () => this.selectedId && this.toggleTask(this.selectedId, e.shiftKey),
         '/': () => this.selectedId && this.toggleCollapse(this.selectedId),
         '0': () => this.fit(),
         '=': () => this.zoomBy(1.25),

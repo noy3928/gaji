@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isMindmap, isOutlineOnly, toFile, toView } from '../src/obsidian/document'
+import { isMindmap } from '../src/obsidian/document'
 import { layout, planRootDrop, splitIndex } from '../src/core/layout'
 import { parseLinks } from '../src/core/links'
 import { parseMarkdown, toMarkdown } from '../src/core/markdown'
@@ -31,6 +31,25 @@ describe('markdown', () => {
 
   it('survives an empty document', () => {
     expect(parseMarkdown('').text).toBe('')
+  })
+
+  it('reads task items as checkboxes and writes them back unchanged', () => {
+    const tasks = '---\nmindmap: true\n---\n\n# 오늘\n\n- 일\n\t- [ ] 할 것\n\t- [x] 한 것\n\t- [X] 대문자\n\t- [ ] \n\t- [-] 그대로\n'
+    const root = parseMarkdown(tasks)
+    const items = root.children[0].children
+    expect(items.map((n) => [n.task, n.text])).toEqual([
+      [' ', '할 것'],
+      ['x', '한 것'],
+      ['X', '대문자'],
+      [' ', ''],
+      [undefined, '[-] 그대로'],
+    ])
+    expect(root.children[0].task).toBeUndefined()
+    expect(toMarkdown(root)).toBe(tasks)
+  })
+
+  it('does not treat brackets inside the text as a task', () => {
+    expect(parseMarkdown('# R\n\n- 메모 [ ] 중간\n- [링크](x)\n').children.map((n) => n.task)).toEqual([undefined, undefined])
   })
 })
 
@@ -122,6 +141,19 @@ describe('spring', () => {
   })
 })
 
+describe('empty nodes', () => {
+  it('keeps an emptied branch as a list item', () => {
+    const root = parseMarkdown('# R\n\n- a\n- [ ] b\n')
+    root.children[0].text = ''
+    root.children[1].text = ''
+    const again = parseMarkdown(toMarkdown(root))
+    expect(again.children.map((c) => [c.text, c.task])).toEqual([
+      ['', undefined],
+      ['', ' '],
+    ])
+  })
+})
+
 describe('links', () => {
   it('leaves plain text alone', () => {
     expect(parseLinks('그냥 글')).toEqual([{ text: '그냥 글' }])
@@ -137,6 +169,25 @@ describe('links', () => {
       { text: 'example.com/x', link: { kind: 'url', target: 'https://www.example.com/x' } },
       { text: '.' },
     ])
+  })
+
+  it('shows only the label of a Markdown link', () => {
+    const url = 'https://trevari-team.slack.com/archives/C04P2S7V8MB/p1795827954467359'
+    expect(parseLinks(`확인하기 — [맥락 스레드](${url})`)).toEqual([
+      { text: '확인하기 — ' },
+      { text: '맥락 스레드', link: { kind: 'url', target: url } },
+    ])
+  })
+
+  it('opens a Markdown link to a note as a note', () => {
+    expect(parseLinks('[회의록](2.work/%ED%9A%8C%EC%9D%98.md#안건)')).toEqual([
+      { text: '회의록', link: { kind: 'wiki', target: '2.work/회의#안건' } },
+    ])
+  })
+
+  it('shortens a long bare address to its site', () => {
+    const url = 'https://trevari-team.slack.com/archives/C04P2S7V8MB/p1795827954467359'
+    expect(parseLinks(url)).toEqual([{ text: 'trevari-team.slack.com/…', link: { kind: 'url', target: url } }])
   })
 })
 
@@ -217,38 +268,122 @@ describe('dropping a main branch beside the root', () => {
   })
 })
 
-describe('obsidian document glue', () => {
-  const note = '---\ntags:\n  - 강의\nmindmap: true\ncreated: 2026-12-01\n---\n\n# 주제\n\n- A\n\t- A1\n'
+describe('whole notes', () => {
+  // The journal note this was built for: no title, sections, a table, empty sections.
+  const journal = [
+    '## 모닝 페이퍼',
+    '',
+    '- 선언하기',
+    '\t- 나는 고통을 기꺼이 받아들이는 사람입니다. ',
+    '\t- 업무',
+    '\t\t- 관련한 정보를 꼼꼼히 파악하고 있는 것이 저의 일입니다.',
+    '',
+    '## 일기 ',
+    '',
+    '- (11:58) 오늘 아침에 일어나서는 좀 여러모로 게으름을 피웠다.',
+    '- [[류디 기록프로그램]]도 다시 이어나가보고싶다.',
+    '',
+    '## 시간 기록',
+    '',
+    '| 시간 | 소요(분) | 활동 | 구분 | 분야 | 메모 |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '',
+    '## 잠들기 전 쏟아내기',
+    '',
+    '',
+    '## 할 일 ',
+    '',
+    '',
+    '',
+    '',
+  ].join('\n')
+
+  it('reads sections as branches under the file name', () => {
+    const root = parseMarkdown(journal, '2026-12-06-일')
+    expect(root.text).toBe('2026-12-06-일')
+    expect(root.children.map((c) => c.text)).toEqual(['모닝 페이퍼', '일기', '시간 기록', '잠들기 전 쏟아내기', '할 일'])
+    expect(root.children[0].children[0].children.map((c) => c.text)).toEqual(['나는 고통을 기꺼이 받아들이는 사람입니다.', '업무'])
+    expect(root.children[2].trail).toContain('| --- | --- | --- | --- | --- | --- |')
+  })
+
+  it('writes an untouched note back byte for byte', () => {
+    expect(toMarkdown(parseMarkdown(journal, '2026-12-06-일'))).toBe(journal.replace(/\n*$/, '\n'))
+  })
+
+  it('changes only what was edited', () => {
+    const root = parseMarkdown(journal, '2026-12-06-일')
+    const todo = root.children[4]
+    todo.children.push(Object.assign(createNode('장보기'), { task: ' ' as const }))
+    root.children[1].children[0].text = '(11:58) 늦잠을 잤다.'
+    const out = toMarkdown(root)
+    expect(out).not.toContain('# 2026-12-06-일')
+    expect(out).not.toContain('mindmap')
+    expect(out).toContain('- (11:58) 늦잠을 잤다.\n')
+    expect(out).toContain('\t- 나는 고통을 기꺼이 받아들이는 사람입니다. \n') // trailing space kept
+    expect(out).toContain('| 시간 | 소요(분) | 활동 | 구분 | 분야 | 메모 |\n| --- |')
+    expect(out).toMatch(/## 할 일 \n[\s\S]*- \[ \] 장보기\n$/)
+    // …and it still reads back as the same map.
+    const again = parseMarkdown(out, '2026-12-06-일')
+    expect(again.children[4].children.map((c) => c.text)).toEqual(['장보기'])
+    expect(toMarkdown(again)).toBe(out)
+  })
+
+  it('keeps paragraphs, numbered lists and code, even ones that look like list items', () => {
+    const note = '# T\n\n문단 하나.\n\n1. 번호\n2. 목록\n\n- a\n  이어지는 줄\n\n```\n- 코드 안의 줄\n# 제목 아님\n```\n- b\n'
+    const root = parseMarkdown(note)
+    expect(root.children.map((c) => c.text)).toEqual(['a', 'b'])
+    expect(toMarkdown(root)).toBe(note)
+  })
+
+  it('keeps properties and manages only its own keys', () => {
+    const note = '---\ntags:\n  - 강의\nmindmap: true\n---\n\n# 주제\n\n- A\n'
+    const root = parseMarkdown(note)
+    root.split = 1
+    expect(toMarkdown(root)).toBe('---\ntags:\n  - 강의\nmindmap: true\nmindmap-split: 1\n---\n\n# 주제\n\n- A\n')
+    delete root.split
+    expect(toMarkdown(root)).toBe(note)
+  })
+
+  it('adds the marker only when asked (the macOS app)', () => {
+    expect(toMarkdown(parseMarkdown('# T\n\n- a\n'), { marker: true })).toBe('---\nmindmap: true\n---\n\n# T\n\n- a\n')
+    expect(toMarkdown(parseMarkdown('# T\n\n- a\n'))).toBe('# T\n\n- a\n')
+  })
+
+  it('keeps the indentation and bullets the note uses', () => {
+    const note = '* a\n    * b\n        + c\n'
+    expect(toMarkdown(parseMarkdown(note, 'n'))).toBe(note)
+    const root = parseMarkdown(note, 'n')
+    root.children[0].children.push(createNode('new'))
+    expect(toMarkdown(root)).toBe('* a\n    * b\n        + c\n    - new\n')
+  })
+
+  it('writes a heading moved into a list as a list item', () => {
+    const root = parseMarkdown('## A\n\n- x\n\n## B\n\n- y\n', 'n')
+    const [a, b] = root.children
+    moveNode(root, b.id, a.children[0].id)
+    const out = toMarkdown(root)
+    expect(out).toBe('## A\n\n- x\n\n\t- B\n\n\t\t- y\n')
+    expect(parseMarkdown(out, 'n').children[0].children[0].children[0].text).toBe('B')
+  })
+
+  it('puts a sub-heading after the items of its section', () => {
+    const root = parseMarkdown('## A\n\n- x\n', 'n')
+    const sub = createNode('Sub')
+    sub.heading = 3
+    root.children[0].children.unshift(sub)
+    expect(toMarkdown(root)).toBe('## A\n\n- x\n\n### Sub\n')
+  })
+
+  it('titles an untitled note only once its centre is renamed', () => {
+    const root = parseMarkdown('- a\n', '파일 이름')
+    expect(toMarkdown(root)).toBe('- a\n')
+    root.text = '새 제목'
+    expect(toMarkdown(root)).toBe('# 새 제목\n\n- a\n')
+  })
 
   it('recognises mind map notes', () => {
-    expect(isMindmap(note)).toBe(true)
+    expect(isMindmap('---\ntags: x\nmindmap: true\n---\n# t\n')).toBe(true)
     expect(isMindmap('# 그냥 노트\n\n- a\n')).toBe(false)
     expect(isMindmap('---\nmindmap: false\n---\n')).toBe(false)
-  })
-
-  it('only accepts notes that are pure outlines', () => {
-    expect(isOutlineOnly(note)).toBe(true)
-    expect(isOutlineOnly('# t\n\n## h\n* a\n  + b\n')).toBe(true)
-    expect(isOutlineOnly('# t\n\n문단이 있다\n- a\n')).toBe(false)
-    expect(isOutlineOnly('# t\n\n1. 번호 목록\n')).toBe(false)
-    expect(isOutlineOnly('- a\n  이어지는 줄\n')).toBe(false)
-  })
-
-  it('keeps the other properties through an edit', () => {
-    const tree = parseMarkdown(toView(note, '파일'))
-    expect(tree.text).toBe('주제')
-    tree.children[0].children.push(createNode('A2'))
-    tree.split = 1
-    const saved = toFile(toMarkdown(tree), note)
-    expect(saved).toBe('---\nmindmap: true\nmindmap-split: 1\ntags:\n  - 강의\ncreated: 2026-12-01\n---\n\n# 주제\n\n- A\n\t- A1\n\t- A2\n')
-    // Saving again changes nothing, so a save echoed back from disk is recognised.
-    expect(toFile(toMarkdown(parseMarkdown(toView(saved, '파일'))), saved)).toBe(saved)
-  })
-
-  it('uses the file name as the root of an untitled note', () => {
-    const tree = parseMarkdown(toView('- a\n- b\n', '내 노트'))
-    expect(tree.text).toBe('내 노트')
-    expect(tree.children.map((c) => c.text)).toEqual(['a', 'b'])
-    expect(toFile(toMarkdown(tree), '- a\n- b\n')).toBe('---\nmindmap: true\n---\n\n# 내 노트\n\n- a\n- b\n')
   })
 })

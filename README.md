@@ -15,7 +15,7 @@
 ## Getting started
 
 1. Install the plugin (see [Installation](#installation)) and enable **Gaji Mind Map** in **Settings → Community plugins**.
-2. Run **Gaji Mind Map: Create new mind map** from the command palette, or open any note that is only headings and lists and select **Open as mind map** in the note's header.
+2. Run **Gaji Mind Map: Create new mind map** from the command palette, or open any note and select **Open as mind map** in the note's header.
 3. Start typing.
 
 Notes that have `mindmap: true` in their properties open as a mind map automatically. To see or edit the Markdown, select **Open as Markdown** in the header of the mind map.
@@ -30,11 +30,12 @@ Notes that have `mindmap: true` in their properties open as a mind map automatic
 | `Space` or `F2` | Edit the selected node, keeping its text |
 | `Tab` | Add a child |
 | `Enter` | Add a sibling below (`Shift+Enter`: above) |
-| `Enter` / `Esc` while editing | Finish / cancel editing |
-| Arrow keys | Move between nodes |
+| `Enter` or `Esc` while editing | Finish editing, keeping the text (`Cmd+Z` takes it back) |
+| Arrow keys | Move between nodes (while editing, `↑` `↓` move at once and `←` `→` move once the caret reaches the edge) |
 | `Option+↑` / `Option+↓` | Reorder among siblings |
 | `Backspace` / `Delete` | Delete the node and its branch |
 | `Cmd+/` | Collapse or expand |
+| `Cmd+L` | Add a checkbox or tick it (`Cmd+Shift+L`: remove the checkbox) |
 | `Cmd+Enter` | Follow the first link in the node |
 | `Cmd+Z` / `Cmd+Shift+Z` | Undo / redo |
 
@@ -70,21 +71,23 @@ mindmap-split: 3
 	- Wireframes
 ```
 
-- The first `# Heading` is the centre of the map. A note without one uses its file name.
-- Each list item is a node; indentation makes the branches. Lower headings (`##`) are read as branches too.
+- The first `# Heading` is the centre of the map. A note without one shows its file name there, and nothing is added to the note unless you rename the centre.
+- Each list item is a node; indentation makes the branches. Lower headings (`##`, `###`) are branches too, and stay headings when saved.
 - `mindmap: true` makes the note open as a mind map. `mindmap-split` is the number of main branches on the right; it is written only after you move a branch from one side to the other.
 - Any other properties, such as `tags` or `aliases`, are kept as they are.
 
-### What Gaji will not open
+### Everything else stays in the note
 
-Gaji only opens notes whose body is headings and list items. If a note also has paragraphs, numbered lists, tables or code blocks, Gaji shows a notice and leaves the note alone, because saving it as a mind map would remove that content.
+Any note can be opened as a mind map, including daily notes with tables and paragraphs. Content the map cannot show — tables, paragraphs, numbered lists, code blocks — stays exactly where it is in the note and travels with the heading or item above it. The map marks it with a small **Table**, **Text** or **Code** tag; edit it in the Markdown view.
+
+Saving only rewrites the lines you changed in the map. Untouched lines, including their spacing and bullet style, are written back as they were.
 
 ## Limitations
 
 - Desktop only.
-- Each node is a single line. Line breaks inside a node are saved as spaces.
+- Each node is a single line. Line breaks inside a node are saved as spaces. Long nodes show ten lines until selected.
+- In a section, list items are saved before sub-headings, because in Markdown anything after a heading belongs to it.
 - Collapsed branches are not saved; they expand again when the note is reopened.
-- List items are saved with tab indentation and `-` bullets.
 - Obsidian's own zoom shortcuts (`Cmd+0`, `Cmd+=`, `Cmd+-`) may take precedence over the map's. Use pinch to zoom.
 
 ## Installation

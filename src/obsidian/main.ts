@@ -1,7 +1,7 @@
-import { MarkdownView, Notice, Plugin, TextFileView, TFile, type WorkspaceLeaf } from 'obsidian'
+import { MarkdownView, Plugin, TextFileView, TFile, type WorkspaceLeaf } from 'obsidian'
 import { MindMapView } from '../view/mindmap'
 import './obsidian.css'
-import { isMindmap, isOutlineOnly, toFile, toView } from './document'
+import { isMindmap } from './document'
 import { strings } from './strings'
 
 const t = strings()
@@ -47,14 +47,16 @@ class GajiView extends TextFileView {
   }
 
   setViewData(data: string, clear: boolean) {
-    const markdown = toView(data, this.file?.basename ?? '')
+    const title = this.file?.basename ?? ''
     if (!this.map) {
       this.data = data
       this.map = new MindMapView(this.contentEl, {
-        markdown,
-        strings: { topic: t.topic, idea: t.idea, addBranch: t.addBranch },
+        markdown: data,
+        // A note without a `# Title` shows its file name in the centre; nothing is added to the note.
+        fallbackTitle: title,
+        strings: { topic: t.topic, idea: t.idea, addBranch: t.addBranch, toggleTask: t.toggleTask },
         onChange: (next) => {
-          this.data = toFile(next, this.data)
+          this.data = next
           this.requestSave()
         },
         onOpenLink: (link) => {
@@ -65,9 +67,9 @@ class GajiView extends TextFileView {
       return
     }
     // Our own save coming back from disk must not reset the map (and its undo history).
-    const unchanged = !clear && toFile(this.map.getMarkdown(), data) === data
+    const unchanged = !clear && this.map.getMarkdown() === data
     this.data = data
-    if (!unchanged) this.map.setMarkdown(markdown)
+    if (!unchanged) this.map.setMarkdown(data, title)
   }
 
   clear() {}
@@ -109,7 +111,6 @@ export default class GajiPlugin extends Plugin {
             .setIcon(ICON)
             .onClick(async () => {
               const target = leaf ?? this.app.workspace.getLeaf(false)
-              if (!(await this.canOpen(file))) return
               this.asMarkdown.delete(target)
               await target.setViewState({ type: VIEW, state: { file: file.path }, active: true })
             }),
@@ -144,24 +145,18 @@ export default class GajiPlugin extends Plugin {
 
   private async showAsMap(leaf: WorkspaceLeaf) {
     const file = leaf.view instanceof MarkdownView ? leaf.view.file : null
-    if (!file || !(await this.canOpen(file))) return
+    if (!file) return
     this.asMarkdown.delete(leaf)
     await leaf.setViewState({ type: VIEW, state: { file: file.path }, active: true })
   }
 
-  /** Refuses notes that hold more than an outline, because saving the map would drop the rest. */
-  private async canOpen(file: TFile) {
-    if (isOutlineOnly(await this.app.vault.read(file))) return true
-    new Notice(t.notOutline, 8000)
-    return false
-  }
 
   private async autoOpen(leaf: WorkspaceLeaf | null) {
     if (!leaf || !(leaf.view instanceof MarkdownView)) return
     const file = leaf.view.file
     if (!file || file.extension !== 'md' || this.asMarkdown.get(leaf) === file.path) return
     const data = await this.app.vault.cachedRead(file)
-    if (!isMindmap(data) || !isOutlineOnly(data)) return
+    if (!isMindmap(data)) return
     // The leaf may have moved on while the file was being read.
     if (!(leaf.view instanceof MarkdownView) || leaf.view.file !== file) return
     await leaf.setViewState({ type: VIEW, state: { file: file.path }, active: true })

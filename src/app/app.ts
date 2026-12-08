@@ -19,6 +19,7 @@ mindmap: true
 	- ⌥↑ ⌥↓ 순서 바꾸기
 - 정리하기
 	- ⌘/ 접기와 펼치기
+	- [ ] ⌘L 할 일 체크
 	- ⌫ 지우기
 	- ⌘Z 되돌리기
 - 보기
@@ -36,6 +37,7 @@ const SHORTCUTS: [string, string][] = [
   ['← ↑ ↓ →', '이동'],
   ['⌥ ↑ ↓', '순서 바꾸기'],
   ['⌘ /', '접기 · 펼치기'],
+  ['⌘ L', '할 일 체크'],
   ['[[이름]]', '링크'],
   ['⌘ Enter', '링크 열기'],
   ['⌫', '지우기'],
@@ -69,6 +71,8 @@ export class App {
   ) {
     mount.classList.add('ga')
     this.view = new MindMapView(mount, {
+      // The app lists a folder's mind maps by this property.
+      marker: true,
       onChange: (markdown, title) => this.changed(markdown, title),
       onOpenLink: (link) => void this.follow(link),
     })
@@ -166,7 +170,8 @@ export class App {
   }
 
   private show(markdown: string) {
-    this.view.setMarkdown(markdown)
+    // A note without a `# Title` shows its file name in the centre.
+    this.view.setMarkdown(markdown, this.docId ?? '')
     this.setTitle(this.view.title)
     this.updateZoom()
   }
