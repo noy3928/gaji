@@ -6,11 +6,34 @@ export interface Link {
 
 export type Segment = { text: string; link?: Link }
 
-const PATTERN = /\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]|https?:\/\/[^\s<>]+/g
+const PATTERN = /\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]|\[([^[\]]+)\]\(([^()\s]+)\)|https?:\/\/[^\s<>]+/g
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i
+/** Longest address shown in full; longer ones show only their site. */
+const SHORT_URL = 32
+
+/** How a bare address reads in a node: no scheme or `www.`, and just the site when it is long. */
+function shortUrl(url: string) {
+  const bare = url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')
+  if (bare.length <= SHORT_URL) return bare
+  const slash = bare.indexOf('/')
+  return slash === -1 ? bare : `${bare.slice(0, slash)}/…`
+}
+
+/** The note a Markdown link like `[label](Folder/Note.md)` points at. */
+function notePath(target: string) {
+  let path = target
+  try {
+    path = decodeURIComponent(target)
+  } catch {
+    // A stray `%` is just part of the name.
+  }
+  return path.replace(/\.md(?=#|$)/, '')
+}
 
 /**
  * Splits node text into plain runs and links. `[[Note]]` and `[[Note|label]]`
- * are Obsidian-style wiki links; bare http(s) addresses are web links.
+ * are Obsidian-style wiki links, `[label](address)` is a Markdown link that
+ * shows only its label, and bare http(s) addresses are web links.
  */
 export function parseLinks(text: string): Segment[] {
   const out: Segment[] = []
@@ -20,10 +43,14 @@ export function parseLinks(text: string): Segment[] {
     if (m[1]) {
       const target = m[1].trim()
       out.push({ text: (m[2] ?? target).trim(), link: { kind: 'wiki', target } })
+    } else if (m[3]) {
+      const target = m[4]
+      const link: Link = SCHEME.test(target) ? { kind: 'url', target } : { kind: 'wiki', target: notePath(target) }
+      out.push({ text: m[3].trim(), link })
     } else {
       // Sentence punctuation right after an address is not part of it.
       const url = m[0].replace(/[.,;:!?)\]]+$/, '')
-      out.push({ text: url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''), link: { kind: 'url', target: url } })
+      out.push({ text: shortUrl(url), link: { kind: 'url', target: url } })
       if (url.length < m[0].length) out.push({ text: m[0].slice(url.length) })
     }
     last = m.index + m[0].length

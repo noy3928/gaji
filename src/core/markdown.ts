@@ -165,7 +165,10 @@ export function toMarkdown(root: MNode, options: WriteOptions = {}): string {
       out.push(src.line)
     } else {
       const task = node.task === undefined ? '' : `[${node.task}] `
-      out.push(`${doc.indent.repeat(depth)}${node.bullet ?? '-'} ${task}${oneLine(node.text)}`.trimEnd())
+      const line = `${doc.indent.repeat(depth)}${node.bullet ?? '-'} ${task}${oneLine(node.text)}`
+      // An empty task may lose its trailing space (`- [ ]` still reads back as a task),
+      // but an empty item must keep it: a bare `-` is not a list item, and the node would vanish.
+      out.push(node.task === undefined ? line : line.trimEnd())
     }
     out.push(...(node.trail ?? []))
     node.children.forEach((c) => walk(c, level, true, depth + 1))

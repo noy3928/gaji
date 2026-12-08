@@ -141,6 +141,19 @@ describe('spring', () => {
   })
 })
 
+describe('empty nodes', () => {
+  it('keeps an emptied branch as a list item', () => {
+    const root = parseMarkdown('# R\n\n- a\n- [ ] b\n')
+    root.children[0].text = ''
+    root.children[1].text = ''
+    const again = parseMarkdown(toMarkdown(root))
+    expect(again.children.map((c) => [c.text, c.task])).toEqual([
+      ['', undefined],
+      ['', ' '],
+    ])
+  })
+})
+
 describe('links', () => {
   it('leaves plain text alone', () => {
     expect(parseLinks('그냥 글')).toEqual([{ text: '그냥 글' }])
@@ -156,6 +169,25 @@ describe('links', () => {
       { text: 'example.com/x', link: { kind: 'url', target: 'https://www.example.com/x' } },
       { text: '.' },
     ])
+  })
+
+  it('shows only the label of a Markdown link', () => {
+    const url = 'https://trevari-team.slack.com/archives/C04P2S7V8MB/p1795827954467359'
+    expect(parseLinks(`확인하기 — [맥락 스레드](${url})`)).toEqual([
+      { text: '확인하기 — ' },
+      { text: '맥락 스레드', link: { kind: 'url', target: url } },
+    ])
+  })
+
+  it('opens a Markdown link to a note as a note', () => {
+    expect(parseLinks('[회의록](2.work/%ED%9A%8C%EC%9D%98.md#안건)')).toEqual([
+      { text: '회의록', link: { kind: 'wiki', target: '2.work/회의#안건' } },
+    ])
+  })
+
+  it('shortens a long bare address to its site', () => {
+    const url = 'https://trevari-team.slack.com/archives/C04P2S7V8MB/p1795827954467359'
+    expect(parseLinks(url)).toEqual([{ text: 'trevari-team.slack.com/…', link: { kind: 'url', target: url } }])
   })
 })
 
