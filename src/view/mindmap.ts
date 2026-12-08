@@ -1,5 +1,6 @@
 import './mindmap.css'
 import { layout, planRootDrop, type Placed } from '../core/layout'
+import { hasInline, parseInline, type Inline } from '../core/inline'
 import { parseLinks, type Link } from '../core/links'
 import { parseMarkdown, toMarkdown } from '../core/markdown'
 import {
@@ -341,22 +342,41 @@ export class MindMapView {
     const shown = (raw ? 'r' : 'p') + it.node.text
     if (shown === it.shown && (raw || it.label.childNodes.length)) return
     it.shown = shown
-    const segments = raw ? [] : parseLinks(it.node.text)
-    if (!segments.some((seg) => seg.link)) {
+    // The selected node shows what was typed (`**bold**`, `[[Note]]`); the rest show it formatted.
+    const inline = raw ? [] : parseInline(it.node.text)
+    if (!hasInline(inline)) {
       it.label.textContent = it.node.text
       return
     }
-    it.label.replaceChildren(
-      ...segments.map((seg) => {
-        if (!seg.link) return this.doc.createTextNode(seg.text)
+    it.label.replaceChildren(...inline.map((n) => this.renderInline(n)))
+  }
+
+  private renderInline(n: Inline): Node {
+    switch (n.kind) {
+      case 'text':
+        return this.doc.createTextNode(n.text)
+      case 'link': {
         const span = this.make('span')
         span.className = 'gj-link'
-        span.dataset.kind = seg.link.kind
-        span.dataset.target = seg.link.target
-        span.textContent = seg.text
+        span.dataset.kind = n.link.kind
+        span.dataset.target = n.link.target
+        span.textContent = n.text
         return span
-      }),
-    )
+      }
+      case 'code': {
+        const code = this.make('code')
+        code.className = 'gj-code'
+        code.textContent = n.text
+        return code
+      }
+      default: {
+        const tag = ({ strong: 'strong', em: 'em', strike: 's', mark: 'mark' } as const)[n.kind]
+        const el = this.make(tag)
+        el.className = `gj-${n.kind}`
+        el.append(...n.children.map((c) => this.renderInline(c)))
+        return el
+      }
+    }
   }
 
   private dispose(it: Item) {

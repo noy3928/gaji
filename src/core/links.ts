@@ -4,7 +4,8 @@ export interface Link {
   target: string
 }
 
-export type Segment = { text: string; link?: Link }
+/** `raw` is the link as typed in the note. */
+export type Segment = { text: string; link?: Link; raw?: string }
 
 const PATTERN = /\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]|\[([^[\]]+)\]\(([^()\s]+)\)|https?:\/\/[^\s<>]+/g
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i
@@ -42,15 +43,15 @@ export function parseLinks(text: string): Segment[] {
     if (m.index > last) out.push({ text: text.slice(last, m.index) })
     if (m[1]) {
       const target = m[1].trim()
-      out.push({ text: (m[2] ?? target).trim(), link: { kind: 'wiki', target } })
+      out.push({ text: (m[2] ?? target).trim(), link: { kind: 'wiki', target }, raw: m[0] })
     } else if (m[3]) {
       const target = m[4]
       const link: Link = SCHEME.test(target) ? { kind: 'url', target } : { kind: 'wiki', target: notePath(target) }
-      out.push({ text: m[3].trim(), link })
+      out.push({ text: m[3].trim(), link, raw: m[0] })
     } else {
       // Sentence punctuation right after an address is not part of it.
       const url = m[0].replace(/[.,;:!?)\]]+$/, '')
-      out.push({ text: shortUrl(url), link: { kind: 'url', target: url } })
+      out.push({ text: shortUrl(url), link: { kind: 'url', target: url }, raw: url })
       if (url.length < m[0].length) out.push({ text: m[0].slice(url.length) })
     }
     last = m.index + m[0].length

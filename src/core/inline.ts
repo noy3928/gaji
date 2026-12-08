@@ -1,0 +1,104 @@
+import { parseLinks, type Link } from './links'
+
+/** A piece of a node's text as it should be shown. */
+export type Inline =
+  | { kind: 'text'; text: string }
+  | { kind: 'link'; text: string; link: Link }
+  | { kind: 'code'; text: string }
+  | { kind: 'strong' | 'em' | 'strike' | 'mark'; children: Inline[] }
+
+const MARKS: [string, 'strong' | 'em' | 'strike' | 'mark'][] = [
+  ['**', 'strong'],
+  ['__', 'strong'],
+  ['~~', 'strike'],
+  ['==', 'mark'],
+  ['*', 'em'],
+  ['_', 'em'],
+]
+
+// Links are swapped for private-use characters while formatting is parsed, so an
+// address like `a_b_c` is never read as italics and `**[[Note]]**` still works.
+const SLOT = 0xe000
+const ESCAPABLE = /[\\`*_~=[\]()#|]/
+
+const isSpace = (ch: string | undefined) => ch === undefined || /\s/.test(ch)
+const isWord = (ch: string | undefined) => ch !== undefined && /[\p{L}\p{N}]/u.test(ch)
+
+/**
+ * Reads Obsidian's inline Markdown in a node: `**bold**`, `*italic*`, `~~strike~~`,
+ * `==highlight==`, `` `code` ``, backslash escapes, and the links `parseLinks` knows.
+ * Anything that does not close stays as typed.
+ */
+export function parseInline(text: string): Inline[] {
+  const links: { raw: string; seg: { text: string; link: Link } }[] = []
+  let source = ''
+  for (const seg of parseLinks(text)) {
+    if (seg.link) {
+      source += String.fromCharCode(SLOT + links.length)
+      links.push({ raw: seg.raw ?? seg.text, seg: { text: seg.text, link: seg.link } })
+    } else source += seg.text
+  }
+  const raw = (s: string) => s.replace(/[-]/g, (c) => links[c.charCodeAt(0) - SLOT]?.raw ?? c)
+
+  const parse = (from: number, close: string | null, depth: number): { nodes: Inline[]; at: number; closed: boolean } => {
+    const nodes: Inline[] = []
+    let plain = ''
+    const flush = () => {
+      if (plain) nodes.push({ kind: 'text', text: plain })
+      plain = ''
+    }
+    let i = from
+    while (i < source.length) {
+      const ch = source[i]
+      if (close && source.startsWith(close, i) && !isSpace(source[i - 1]) && i > from) {
+        // `_` closes only at the end of a word, so snake_case stays as it is.
+        if (!(close === '_' && isWord(source[i + 1]))) {
+          flush()
+          return { nodes, at: i + close.length, closed: true }
+        }
+      }
+      const code = ch.charCodeAt(0)
+      if (code >= SLOT && code < SLOT + links.length) {
+        flush()
+        nodes.push({ kind: 'link', ...links[code - SLOT].seg })
+        i++
+        continue
+      }
+      if (ch === '\\' && ESCAPABLE.test(source[i + 1] ?? '')) {
+        plain += source[i + 1]
+        i += 2
+        continue
+      }
+      if (ch === '`') {
+        const end = source.indexOf('`', i + 1)
+        if (end > i + 1) {
+          flush()
+          nodes.push({ kind: 'code', text: raw(source.slice(i + 1, end)) })
+          i = end + 1
+          continue
+        }
+      }
+      const mark = depth < 4 && MARKS.find(([d]) => source.startsWith(d, i) && d !== close)
+      if (mark && !isSpace(source[i + mark[0].length]) && !(mark[0] === '_' && isWord(source[i - 1]))) {
+        const inner = parse(i + mark[0].length, mark[0], depth + 1)
+        if (inner.closed && inner.nodes.length) {
+          flush()
+          nodes.push({ kind: mark[1], children: inner.nodes })
+          i = inner.at
+          continue
+        }
+      }
+      plain += ch
+      i++
+    }
+    flush()
+    return { nodes, at: i, closed: false }
+  }
+
+  return parse(0, null, 0).nodes
+}
+
+/** Whether a node's text shows any differently from how it is typed. */
+export function hasInline(nodes: Inline[]) {
+  return nodes.some((n) => n.kind !== 'text')
+}

@@ -50,6 +50,10 @@ On Windows and Linux, use `Ctrl` for `Cmd` and `Alt` for `Option`.
 - Select the number badge on a collapsed node, or **Option-click** a node, to collapse or expand it.
 - **Scroll** with two fingers to pan, **pinch** to zoom.
 
+### Formatting
+
+`**bold**`, `*italic*`, `~~strikethrough~~`, `==highlight==` and `` `code` `` show formatted in the map. The selected node shows what you typed, so you can edit the marks.
+
 ### Links
 
 Write `[[Note name]]`, `[[Note name|label]]` or a web address in a node. Links appear underlined; select one to follow it. Wiki links open in Obsidian as usual, web addresses open in your browser.

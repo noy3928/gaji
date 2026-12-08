@@ -188,6 +188,41 @@
   text-align: center;
 }
 
+/* Inline Markdown in nodes. Colour stays quiet: weight, slant and tone do the work. */
+.gj-strong {
+  font-weight: 700;
+}
+
+.gj-node[data-depth='0'] .gj-strong,
+.gj-node[data-depth='1'] .gj-strong {
+  font-weight: 800;
+}
+
+.gj-em {
+  font-style: italic;
+}
+
+.gj-strike {
+  text-decoration: line-through;
+  text-decoration-color: var(--gj-ink-3);
+  color: var(--gj-ink-2);
+}
+
+.gj-mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, #f2c94c 34%, transparent);
+  color: inherit;
+}
+
+.gj-code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--gj-fill-2);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.88em;
+}
+
 .gj-link {
   text-decoration: underline;
   text-decoration-color: var(--gj-ink-3);

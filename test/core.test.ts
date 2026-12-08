@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { parseInline, type Inline } from '../src/core/inline'
 import { isMindmap } from '../src/obsidian/document'
 import { layout, planRootDrop, splitIndex } from '../src/core/layout'
 import { parseLinks } from '../src/core/links'
@@ -156,11 +157,11 @@ describe('empty nodes', () => {
 
 describe('links', () => {
   it('leaves plain text alone', () => {
-    expect(parseLinks('그냥 글')).toEqual([{ text: '그냥 글' }])
+    expect(parseLinks('그냥 글')).toMatchObject([{ text: '그냥 글' }])
   })
 
   it('finds wiki links, aliases and web addresses', () => {
-    expect(parseLinks('참고 [[노트 A]] 와 [[노트 B#제목|별칭]] https://www.example.com/x.')).toEqual([
+    expect(parseLinks('참고 [[노트 A]] 와 [[노트 B#제목|별칭]] https://www.example.com/x.')).toMatchObject([
       { text: '참고 ' },
       { text: '노트 A', link: { kind: 'wiki', target: '노트 A' } },
       { text: ' 와 ' },
@@ -173,21 +174,21 @@ describe('links', () => {
 
   it('shows only the label of a Markdown link', () => {
     const url = 'https://trevari-team.slack.com/archives/C04P2S7V8MB/p1795827954467359'
-    expect(parseLinks(`확인하기 — [맥락 스레드](${url})`)).toEqual([
+    expect(parseLinks(`확인하기 — [맥락 스레드](${url})`)).toMatchObject([
       { text: '확인하기 — ' },
       { text: '맥락 스레드', link: { kind: 'url', target: url } },
     ])
   })
 
   it('opens a Markdown link to a note as a note', () => {
-    expect(parseLinks('[회의록](2.work/%ED%9A%8C%EC%9D%98.md#안건)')).toEqual([
+    expect(parseLinks('[회의록](2.work/%ED%9A%8C%EC%9D%98.md#안건)')).toMatchObject([
       { text: '회의록', link: { kind: 'wiki', target: '2.work/회의#안건' } },
     ])
   })
 
   it('shortens a long bare address to its site', () => {
     const url = 'https://trevari-team.slack.com/archives/C04P2S7V8MB/p1795827954467359'
-    expect(parseLinks(url)).toEqual([{ text: 'trevari-team.slack.com/…', link: { kind: 'url', target: url } }])
+    expect(parseLinks(url)).toMatchObject([{ text: 'trevari-team.slack.com/…', link: { kind: 'url', target: url } }])
   })
 })
 
@@ -385,5 +386,49 @@ describe('whole notes', () => {
     expect(isMindmap('---\ntags: x\nmindmap: true\n---\n# t\n')).toBe(true)
     expect(isMindmap('# 그냥 노트\n\n- a\n')).toBe(false)
     expect(isMindmap('---\nmindmap: false\n---\n')).toBe(false)
+  })
+})
+
+describe('inline formatting', () => {
+  // A compact picture of the result: **x**, *x*, ~~x~~, ==x==, `x`, [x] for links.
+  const show = (nodes: Inline[]): string =>
+    nodes
+      .map((n) => {
+        switch (n.kind) {
+          case 'text': return n.text
+          case 'link': return `[${n.text}]`
+          case 'code': return `\`${n.text}\``
+          case 'strong': return `**${show(n.children)}**`
+          case 'em': return `*${show(n.children)}*`
+          case 'strike': return `~~${show(n.children)}~~`
+          case 'mark': return `==${show(n.children)}==`
+        }
+      })
+      .join('')
+
+  it('reads the common marks', () => {
+    const nodes = parseInline('**1단계 · 옵시디언에 익숙해지기** (1회) 어제 못 끝낸 세팅')
+    expect(nodes[0]).toMatchObject({ kind: 'strong' })
+    expect(show(nodes)).toBe('**1단계 · 옵시디언에 익숙해지기** (1회) 어제 못 끝낸 세팅')
+    expect(show(parseInline('a *b* __c__ _d_ ~~e~~ ==f== `g`'))).toBe('a *b* **c** *d* ~~e~~ ==f== `g`')
+    expect(parseInline('a *b*')[1]).toMatchObject({ kind: 'em' })
+  })
+
+  it('nests marks and keeps links inside them', () => {
+    const nodes = parseInline('**굵게 [[노트]] 그리고 *기울임***')
+    expect(show(nodes)).toBe('**굵게 [노트] 그리고 *기울임***')
+    expect(nodes[0]).toMatchObject({ kind: 'strong' })
+  })
+
+  it('leaves unclosed or spaced marks, snake_case and escapes as typed', () => {
+    expect(parseInline('2 * 3 * 4')).toEqual([{ kind: 'text', text: '2 * 3 * 4' }])
+    expect(parseInline('**열리기만')).toEqual([{ kind: 'text', text: '**열리기만' }])
+    expect(parseInline('snake_case_name')).toEqual([{ kind: 'text', text: 'snake_case_name' }])
+    expect(parseInline('\\*별표\\*')).toEqual([{ kind: 'text', text: '*별표*' }])
+  })
+
+  it('does not read marks inside code or addresses', () => {
+    expect(show(parseInline('`**x**` 와 https://a.com/x_y_z'))).toBe('`**x**` 와 [a.com/x_y_z]')
+    expect(show(parseInline('`[[노트]]`'))).toBe('`[[노트]]`')
   })
 })
