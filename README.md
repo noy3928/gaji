@@ -37,6 +37,7 @@ Notes that have `mindmap: true` in their properties open as a mind map automatic
 | `Cmd+/` | Collapse or expand |
 | `Cmd+L` | Add a checkbox or tick it (`Cmd+Shift+L`: remove the checkbox) |
 | `Cmd+Enter` | Follow the first link in the node |
+| `Cmd+K` | Connect to another node: move with the arrow keys, `Enter` to connect, `Esc` to stop |
 | `Cmd+Z` / `Cmd+Shift+Z` | Undo / redo |
 
 On Windows and Linux, use `Ctrl` for `Cmd` and `Alt` for `Option`.
@@ -53,6 +54,12 @@ On Windows and Linux, use `Ctrl` for `Cmd` and `Alt` for `Option`.
 ### Formatting
 
 `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlight==` and `` `code` `` show formatted in the map. The selected node shows what you typed, so you can edit the marks.
+
+### Connecting distant nodes
+
+When two nodes far apart in the map are about the same thing, connect them: drag the **+** of one node onto the other, or select a node, press `Cmd+K`, move to the other node and press `Enter`. A faint dotted line joins them, and it comes forward when either node is selected. Doing it again removes the connection.
+
+Connections are written as Obsidian links within the note, so they work in Obsidian too. The node you connect to gets a block id at the end (`^k3x9q2`) and the other node gets a link to it (`[[#^k3x9q2]]`); a section is linked by its heading (`[[#Health]]`). The map hides both, and dims them while you edit. Selecting the link in Obsidian, or `Cmd+Enter` in the map, jumps to the other node.
 
 ### Links
 

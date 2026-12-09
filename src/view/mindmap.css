@@ -85,6 +85,45 @@
   stroke-opacity: 1;
 }
 
+/*
+ * Connections between distant nodes: a faint dotted curve that comes forward
+ * only when one of its two nodes is selected. No colour of its own.
+ */
+.gj-edges path.gj-ref {
+  stroke: var(--gj-ink);
+  stroke-width: 1.25;
+  stroke-dasharray: 1 5;
+  stroke-opacity: calc(var(--gj-edge-opacity) * 0.9);
+}
+
+.gj-edges path.gj-ref.active {
+  stroke-width: 1.5;
+  stroke-dasharray: 2 5;
+  stroke-opacity: 0.75;
+}
+
+.gj-edges path.gj-draft {
+  stroke-dasharray: 2 5;
+  stroke-opacity: 0.6;
+  transition: none;
+}
+
+.gj.connecting,
+.gj.connecting .gj-node {
+  cursor: crosshair;
+}
+
+.gj-raw-ref {
+  opacity: 0.4;
+  font-size: 0.85em;
+}
+
+/* While picking what to connect to (⌘K), the node the line starts from stays marked. */
+.gj-node.link-source,
+.gj-node.link-source:hover {
+  background: var(--gj-fill-3);
+}
+
 /* The only standing colour: one small dot per main branch. */
 .gj-dot {
   display: none;

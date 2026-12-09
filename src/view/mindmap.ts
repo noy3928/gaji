@@ -2,6 +2,7 @@ import './mindmap.css'
 import { layout, planRootDrop, type Placed } from '../core/layout'
 import { hasInline, parseInline, type Inline } from '../core/inline'
 import { parseLinks, type Link } from '../core/links'
+import { findRefs, randomBlockId, resolveRef, toggleRef, type Ref } from '../core/refs'
 import { parseMarkdown, toMarkdown } from '../core/markdown'
 import {
   countDescendants,
@@ -87,8 +88,17 @@ interface Snapshot {
   selected: string | null
 }
 
+interface Box {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 type Gesture =
   | { kind: 'pan'; pointerId: number; x0: number; y0: number; vx0: number; vy0: number; moved: boolean }
+  /** Dragging out of a node's "+" handle: a click adds a branch, a drag onto another node connects them. */
+  | { kind: 'connect'; pointerId: number; id: string; x0: number; y0: number; moved: boolean; drop: string | null; at: { x: number; y: number } }
   | {
       kind: 'node'
       pointerId: number
@@ -107,7 +117,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const BRANCH_HUES = [28, 75, 150, 215, 262, 305, 350]
 const branchColor = (branch: number) => `oklch(0.68 0.13 ${BRANCH_HUES[branch % BRANCH_HUES.length]})`
 const SHORTCUT_KEYS: Record<string, string> = {
-  KeyZ: 'z', KeyL: 'l', Slash: '/', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
+  KeyZ: 'z', KeyL: 'l', KeyK: 'k', Slash: '/', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
 }
 const MIN_SCALE = 0.25
 const MAX_SCALE = 2.5
@@ -141,6 +151,13 @@ export class MindMapView {
   private trail: { t: number; x: number; y: number }[] = []
   private pinchStart = 1
   private lastPress: { id: string; t: number; x: number; y: number } | null = null
+  /** Connections between distant nodes, and the lines that draw them. */
+  private refs: (Ref & { a: string; b: string })[] = []
+  private refPaths = new Map<string, SVGPathElement>()
+  private refLayer: SVGGElement
+  private draft: SVGPathElement
+  /** Set while choosing, with the keyboard, which node the selected one connects to (⌘K). */
+  private linkFrom: string | null = null
 
   private raf = 0
   private lastFrame = 0
@@ -175,6 +192,12 @@ export class MindMapView {
     this.world.className = 'gj-world'
     this.edges = this.doc.createElementNS(SVG_NS, 'svg')
     this.edges.classList.add('gj-edges')
+    this.refLayer = this.doc.createElementNS(SVG_NS, 'g')
+    this.refLayer.classList.add('gj-refs')
+    this.draft = this.doc.createElementNS(SVG_NS, 'path')
+    this.draft.classList.add('gj-ref', 'gj-draft')
+    this.refLayer.append(this.draft)
+    this.edges.append(this.refLayer)
     this.nodes = this.make('div')
     this.nodes.className = 'gj-nodes'
     this.world.append(this.edges, this.nodes)
@@ -349,9 +372,26 @@ export class MindMapView {
     if (shown === it.shown && (raw || it.label.childNodes.length)) return
     it.shown = shown
     // The selected node shows what was typed (`**bold**`, `[[Note]]`); the rest show it formatted.
-    const inline = raw ? [] : parseInline(it.node.text)
+    if (raw) {
+      // As typed, but with the bookkeeping of connections (`^id`, `[[#^id]]`) set back.
+      const parts = it.node.text.split(/(\[\[#[^\]]*\]\]|\s\^[A-Za-z0-9-]+\s*$)/)
+      if (parts.length === 1) it.label.textContent = it.node.text
+      else
+        it.label.replaceChildren(
+          ...parts.filter(Boolean).map((part, i) => {
+            if (i % 2 === 0 && !/^(\[\[#|\s\^)/.test(part)) return this.doc.createTextNode(part)
+            const span = this.make('span')
+            span.className = 'gj-raw-ref'
+            span.textContent = part
+            return span
+          }),
+        )
+      return
+    }
+    const inline = parseInline(it.node.text)
     if (!hasInline(inline)) {
-      it.label.textContent = it.node.text
+      // Plain text, minus anything that is not shown (a block id, escapes).
+      it.label.textContent = inline.map((n) => (n.kind === 'text' ? n.text : '')).join('')
       return
     }
     it.label.replaceChildren(...inline.map((n) => this.renderInline(n)))
@@ -374,6 +414,16 @@ export class MindMapView {
         code.className = 'gj-code'
         code.textContent = n.text
         return code
+      }
+      case 'ref': {
+        // A plain reference shows as a line between the nodes; one with a label shows its label.
+        if (!n.text) return this.doc.createTextNode('')
+        const span = this.make('span')
+        span.className = 'gj-link'
+        span.dataset.kind = n.link.kind
+        span.dataset.target = n.link.target
+        span.textContent = n.text
+        return span
       }
       default: {
         const tag = ({ strong: 'strong', em: 'em', strike: 's', mark: 'mark' } as const)[n.kind]
@@ -480,10 +530,81 @@ export class MindMapView {
       it.o.target = 0
     }
     this.markTrail()
+    this.syncRefs()
     // Paint the starting state now: a new node must never show for a frame at the
     // world origin (on top of the root) before the animation loop first runs.
     this.draw()
     this.kick()
+  }
+
+  /**
+   * Works out which connections to draw. An end hidden in a collapsed branch is drawn
+   * to the nearest visible node above it, so the connection does not silently vanish.
+   */
+  private syncRefs() {
+    const visible = (id: string): string | null => {
+      for (let n = findNode(this.root, id); n; n = findParent(this.root, n.id)) {
+        const it = this.items.get(n.id)
+        if (it && !it.leaving && this.placed.has(n.id)) return n.id
+      }
+      return null
+    }
+    const next: (Ref & { a: string; b: string })[] = []
+    for (const r of findRefs(this.root)) {
+      const a = visible(r.from)
+      const b = visible(r.to)
+      if (a && b && a !== b) next.push({ ...r, a, b })
+    }
+    this.refs = next
+    const keep = new Set(next.map((r) => `${r.from}>${r.to}`))
+    for (const [key, path] of this.refPaths) {
+      if (!keep.has(key)) {
+        path.remove()
+        this.refPaths.delete(key)
+      }
+    }
+    for (const key of keep) {
+      if (this.refPaths.has(key)) continue
+      const path = this.doc.createElementNS(SVG_NS, 'path')
+      path.classList.add('gj-ref')
+      this.refLayer.insertBefore(path, this.draft)
+      this.refPaths.set(key, path)
+    }
+    this.markRefs()
+  }
+
+  /** Connections touching the selection are drawn clearly; the rest stay faint. */
+  private markRefs() {
+    const sel = this.selectedId
+    for (const r of this.refs) {
+      this.refPaths.get(`${r.from}>${r.to}`)?.classList.toggle('active', !!sel && (r.from === sel || r.to === sel))
+    }
+  }
+
+  /**
+   * A curve between two nodes. Side by side, it leaves each from the side facing the
+   * other. Stacked in a column, it bows out on the column's outer side, so it never
+   * runs through the nodes in between.
+   */
+  private refPath(a: Box, b: Box, side: number) {
+    const dx = b.x - a.x
+    if (Math.abs(dx) > (a.w + b.w) / 2) {
+      const sx = Math.sign(dx)
+      const x1 = a.x + (sx * a.w) / 2
+      const x2 = b.x - (sx * b.w) / 2
+      const bend = Math.max(36, Math.abs(x2 - x1) * 0.45)
+      return `M${x1},${a.y}C${x1 + sx * bend},${a.y} ${x2 - sx * bend},${b.y} ${x2},${b.y}`
+    }
+    const sx = side || 1
+    const x1 = a.x + (sx * a.w) / 2
+    const x2 = b.x + (sx * b.w) / 2
+    const outer = sx > 0 ? Math.max(x1, x2) : Math.min(x1, x2)
+    const xc = outer + sx * (28 + Math.abs(b.y - a.y) * 0.22)
+    return `M${x1},${a.y}C${xc},${a.y} ${xc},${b.y} ${x2},${b.y}`
+  }
+
+  private box(it: Item): Box {
+    return { x: it.x.value, y: it.y.value, w: it.w, h: it.h }
   }
 
   /** Colour appears on the lines only along the path from the root to the selection. */
@@ -541,6 +662,33 @@ export class MindMapView {
       it.path.setAttribute('d', this.linkPath(it, parent))
       it.path.style.opacity = String(it.o.value * Math.min(1, parent.o.value))
     }
+    for (const r of this.refs) {
+      const a = this.items.get(r.a)
+      const b = this.items.get(r.b)
+      const path = this.refPaths.get(`${r.from}>${r.to}`)
+      if (!a || !b || !path) continue
+      path.setAttribute('d', this.refPath(this.box(a), this.box(b), a.placed.side || b.placed.side))
+      path.style.opacity = String(Math.min(a.o.value, b.o.value))
+    }
+    this.drawDraft()
+  }
+
+  /** The line being drawn while connecting: to the pointer, or to the node chosen with the keyboard. */
+  private drawDraft() {
+    const g = this.gesture
+    let from: Item | undefined
+    let to: Box | null = null
+    if (g?.kind === 'connect' && g.moved) {
+      from = this.items.get(g.id)
+      const drop = g.drop ? this.items.get(g.drop) : null
+      to = drop ? this.box(drop) : { x: g.at.x, y: g.at.y, w: 0, h: 0 }
+    } else if (this.linkFrom && this.selectedId && this.selectedId !== this.linkFrom) {
+      from = this.items.get(this.linkFrom)
+      const sel = this.items.get(this.selectedId)
+      to = sel ? this.box(sel) : null
+    }
+    if (from && to) this.draft.setAttribute('d', this.refPath(this.box(from), to, from.placed.side))
+    else this.draft.removeAttribute('d')
   }
 
   private linkPath(it: Item, parent: Item) {
@@ -682,10 +830,17 @@ export class MindMapView {
 
     if (id && this.items.has(id) && !this.items.get(id)!.leaving) {
       if (target.closest('.gj-add')) {
-        // The mouse way to grow a branch: same as pressing Tab on this node.
+        // Click: grow a branch, as Tab does. Drag onto another node: connect the two.
         e.preventDefault()
         this.select(id)
-        this.addChild()
+        this.gesture = { kind: 'connect', pointerId: e.pointerId, id, x0: e.clientX, y0: e.clientY, moved: false, drop: null, at: this.toWorld(e.clientX, e.clientY) }
+        this.el.setPointerCapture(e.pointerId)
+        return
+      }
+      if (this.linkFrom) {
+        // Choosing a node to connect to (⌘K): a click picks it.
+        e.preventDefault()
+        this.finishLinking(id)
         return
       }
       if (target.closest('.gj-check')) {
@@ -738,6 +893,21 @@ export class MindMapView {
     const dx = e.clientX - g.x0
     const dy = e.clientY - g.y0
 
+    if (g.kind === 'connect') {
+      if (!g.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return
+      g.moved = true
+      this.el.classList.add('connecting')
+      g.at = this.toWorld(e.clientX, e.clientY)
+      const over = this.nodeAt(g.at, [g.id])
+      if (over !== g.drop) {
+        if (g.drop) this.items.get(g.drop)?.el.classList.remove('drop')
+        g.drop = over
+        if (over) this.items.get(over)?.el.classList.add('drop')
+      }
+      this.drawDraft()
+      return
+    }
+
     if (g.kind === 'pan') {
       if (!g.moved && Math.hypot(dx, dy) < 3) return
       g.moved = true
@@ -779,6 +949,16 @@ export class MindMapView {
     if (this.el.hasPointerCapture(e.pointerId)) this.el.releasePointerCapture(e.pointerId)
     const v = this.releaseVelocity(e.timeStamp)
 
+    if (g.kind === 'connect') {
+      this.el.classList.remove('connecting')
+      if (g.drop) this.items.get(g.drop)?.el.classList.remove('drop')
+      this.drawDraft()
+      if (e.type === 'pointercancel') return
+      if (!g.moved) this.addChild()
+      else if (g.drop) this.connect(g.id, g.drop)
+      return
+    }
+
     if (g.kind === 'pan') {
       this.el.classList.remove('panning')
       if (!g.moved) {
@@ -798,7 +978,7 @@ export class MindMapView {
     }
 
     if (!g.started) {
-      if (g.link && e.type === 'pointerup') this.opts.onOpenLink?.(g.link)
+      if (g.link && e.type === 'pointerup') this.followLink(g.link)
       return
     }
     const s = this.vs.value
@@ -834,6 +1014,61 @@ export class MindMapView {
       this.reorder(g.id, this.toWorld(e.clientX, e.clientY))
     }
     this.kick()
+  }
+
+  /** A link to another node of this map selects that node; any other link goes to the host. */
+  private followLink(link: Link) {
+    const target = link.kind === 'wiki' && link.target.startsWith('#') ? resolveRef(this.root, link.target) : null
+    if (target) {
+      for (let n = findParent(this.root, target.id); n; n = findParent(this.root, n.id)) n.collapsed = false
+      this.sync()
+      this.select(target.id)
+      this.reveal(target.id)
+      return
+    }
+    this.opts.onOpenLink?.(link)
+  }
+
+  private nodeAt(p: { x: number; y: number }, except: string[] = []): string | null {
+    const slop = 8
+    for (const [id, it] of this.items) {
+      if (it.leaving || except.includes(id)) continue
+      if (Math.abs(p.x - it.x.value) <= it.w / 2 + slop && Math.abs(p.y - it.y.value) <= it.h / 2 + slop) return id
+    }
+    return null
+  }
+
+  /** Connects two nodes, or disconnects them if they already are. */
+  private connect(fromId: string, toId: string) {
+    this.mutate(() => {
+      const from = findNode(this.root, fromId)
+      const to = findNode(this.root, toId)
+      if (!from || !to) return false
+      return toggleRef(this.root, from, to, randomBlockId)
+    })
+    // The texts changed under the labels: draw them again.
+    for (const it of this.items.values()) it.shown = ''
+    this.sync()
+    this.select(fromId)
+  }
+
+  private startLinking() {
+    if (!this.selectedId || this.selectedId === this.root.id) return
+    this.linkFrom = this.selectedId
+    this.items.get(this.linkFrom)?.el.classList.add('link-source')
+    this.el.classList.add('linking')
+  }
+
+  /** Ends choosing a node to connect to: connects to `to`, or just stops when it is null. */
+  private finishLinking(to: string | null) {
+    const from = this.linkFrom
+    if (!from) return
+    this.linkFrom = null
+    this.items.get(from)?.el.classList.remove('link-source')
+    this.el.classList.remove('linking')
+    this.drawDraft()
+    if (to && to !== from) this.connect(from, to)
+    else this.select(from)
   }
 
   private releaseVelocity(now: number) {
@@ -1255,6 +1490,24 @@ export class MindMapView {
       return
     }
 
+    if (this.linkFrom) {
+      // Choosing what to connect to: arrows move, Enter connects, Esc stops.
+      if (e.key.startsWith('Arrow')) {
+        e.preventDefault()
+        this.navigate(e.key)
+        this.drawDraft()
+      } else if (e.key === 'Enter') {
+        e.preventDefault()
+        this.finishLinking(this.selectedId)
+      } else if (e.key === 'Escape' || (mod && SHORTCUT_KEYS[e.code] === 'k')) {
+        e.preventDefault()
+        this.finishLinking(null)
+      } else {
+        e.preventDefault()
+      }
+      return
+    }
+
     if (mod) {
       // Match the physical key, not the character: under a Korean input source
       // ⌘Z arrives as "ㅋ", which is how undo used to silently do nothing.
@@ -1263,13 +1516,14 @@ export class MindMapView {
         // ⌘Enter follows the first link in the selected node.
         const node = this.selectedId ? findNode(this.root, this.selectedId) : null
         const link = node && parseLinks(node.text).find((seg) => seg.link)?.link
-        if (link) this.opts.onOpenLink?.(link)
+        if (link) this.followLink(link)
         e.preventDefault()
         return
       }
       const action: Record<string, () => void> = {
         z: () => (e.shiftKey ? this.redo() : this.undo()),
         l: () => this.selectedId && this.toggleTask(this.selectedId, e.shiftKey),
+        k: () => this.startLinking(),
         '/': () => this.selectedId && this.toggleCollapse(this.selectedId),
         '0': () => this.fit(),
         '=': () => this.zoomBy(1.25),

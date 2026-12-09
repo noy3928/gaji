@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseInline, type Inline } from '../src/core/inline'
+import { findRefs, resolveRef, toggleRef } from '../src/core/refs'
 import { isMindmap } from '../src/obsidian/document'
 import { layout, planRootDrop, splitIndex } from '../src/core/layout'
 import { parseLinks } from '../src/core/links'
@@ -430,5 +431,70 @@ describe('inline formatting', () => {
   it('does not read marks inside code or addresses', () => {
     expect(show(parseInline('`**x**` 와 https://a.com/x_y_z'))).toBe('`**x**` 와 [a.com/x_y_z]')
     expect(show(parseInline('`[[노트]]`'))).toBe('`[[노트]]`')
+  })
+})
+
+const show = (nodes: Inline[]): string => nodes.map((n) => ('text' in n ? n.text : 'children' in n ? show(n.children) : '')).join('')
+
+describe('connections between nodes', () => {
+  const note = '# 계획\n\n## 건강\n\n- 잠 더 자기\n- 저녁 루틴\n\n## 일\n\n- 집중 시간 확보\n'
+  const ids = (() => { let n = 0; return () => `id${++n}x` })
+
+  it('connects two items with a block id and a link, and reads it back', () => {
+    const root = parseMarkdown(note)
+    const [health, work] = root.children
+    const focus = work.children[0]
+    const sleep = health.children[0]
+    expect(toggleRef(root, focus, sleep, ids())).toBe(true)
+    expect(focus.text).toBe('집중 시간 확보 [[#^id1x]]')
+    expect(sleep.text).toBe('잠 더 자기 ^id1x')
+    expect(findRefs(root)).toEqual([{ from: focus.id, to: sleep.id }])
+
+    const out = toMarkdown(root)
+    expect(out).toContain('- 잠 더 자기 ^id1x\n')
+    expect(out).toContain('- 집중 시간 확보 [[#^id1x]]\n')
+    const again = parseMarkdown(out)
+    expect(findRefs(again)).toHaveLength(1)
+  })
+
+  it('points at a section by its heading', () => {
+    const root = parseMarkdown(note)
+    const [health, work] = root.children
+    toggleRef(root, work.children[0], health, ids())
+    expect(work.children[0].text).toBe('집중 시간 확보 [[#건강]]')
+    expect(resolveRef(root, '#건강')).toBe(health)
+  })
+
+  it('removes the connection, and the block id with it, when toggled again', () => {
+    const root = parseMarkdown(note)
+    const [health, work] = root.children
+    const next = ids()
+    toggleRef(root, work.children[0], health.children[0], next)
+    toggleRef(root, work.children[0], health.children[0], next)
+    expect(work.children[0].text).toBe('집중 시간 확보')
+    expect(health.children[0].text).toBe('잠 더 자기')
+    expect(findRefs(root)).toEqual([])
+  })
+
+  it('reuses an existing block id and keeps it last', () => {
+    const root = parseMarkdown('- a ^keep\n- b ^mine\n', 'n')
+    const [a, b] = root.children
+    toggleRef(root, b, a, ids())
+    expect(b.text).toBe('b [[#^keep]] ^mine')
+    expect(a.text).toBe('a ^keep')
+  })
+
+  it('will not connect from the centre or to an untitled centre', () => {
+    const root = parseMarkdown('- a\n', 'n')
+    expect(toggleRef(root, root, root.children[0], ids())).toBe(false)
+    expect(toggleRef(root, root.children[0], root, ids())).toBe(false)
+  })
+
+  it('hides block ids and plain references in the map, but keeps labels', () => {
+    expect(show(parseInline('잠 더 자기 ^id1x'))).toBe('잠 더 자기')
+    const nodes = parseInline('집중 [[#^id1x]]')
+    expect(nodes.map((n) => n.kind)).toEqual(['text', 'ref'])
+    expect(nodes[1]).toMatchObject({ text: '' })
+    expect(parseInline('[[#^id1x|잠 참고]]')[0]).toMatchObject({ kind: 'ref', text: '잠 참고' })
   })
 })

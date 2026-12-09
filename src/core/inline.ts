@@ -1,9 +1,12 @@
 import { parseLinks, type Link } from './links'
+import { BLOCK_ID } from './refs'
 
 /** A piece of a node's text as it should be shown. */
 export type Inline =
   | { kind: 'text'; text: string }
   | { kind: 'link'; text: string; link: Link }
+  /** A link to another node of the same map (`[[#^id]]`). Shown as a line, not as text, unless it has a label. */
+  | { kind: 'ref'; text: string; link: Link }
   | { kind: 'code'; text: string }
   | { kind: 'strong' | 'em' | 'strike' | 'mark'; children: Inline[] }
 
@@ -30,12 +33,14 @@ const isWord = (ch: string | undefined) => ch !== undefined && /[\p{L}\p{N}]/u.t
  * Anything that does not close stays as typed.
  */
 export function parseInline(text: string): Inline[] {
-  const links: { raw: string; seg: { text: string; link: Link } }[] = []
+  const links: { raw: string; seg: { text: string; link: Link }; ref: boolean }[] = []
   let source = ''
-  for (const seg of parseLinks(text)) {
+  // A block id (` ^abc123`) only names the node for links; it is not shown.
+  for (const seg of parseLinks(text.replace(BLOCK_ID, ''))) {
     if (seg.link) {
       source += String.fromCharCode(SLOT + links.length)
-      links.push({ raw: seg.raw ?? seg.text, seg: { text: seg.text, link: seg.link } })
+      const ref = seg.link.kind === 'wiki' && seg.link.target.startsWith('#')
+      links.push({ raw: seg.raw ?? seg.text, seg: { text: ref && !seg.raw?.includes('|') ? '' : seg.text, link: seg.link }, ref })
     } else source += seg.text
   }
   const raw = (s: string) => s.replace(/[-]/g, (c) => links[c.charCodeAt(0) - SLOT]?.raw ?? c)
@@ -60,7 +65,8 @@ export function parseInline(text: string): Inline[] {
       const code = ch.charCodeAt(0)
       if (code >= SLOT && code < SLOT + links.length) {
         flush()
-        nodes.push({ kind: 'link', ...links[code - SLOT].seg })
+        const { seg, ref } = links[code - SLOT]
+        nodes.push({ kind: ref ? 'ref' : 'link', ...seg })
         i++
         continue
       }
