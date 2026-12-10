@@ -1,5 +1,7 @@
 import { MarkdownView, Menu, Plugin, prepareFuzzySearch, TextFileView, TFile, type WorkspaceLeaf } from 'obsidian'
-import { MindMapView } from '../view/mindmap'
+import { isMandalart, mandalartTemplate } from '../core/mandalart'
+import { MandalartView } from '../view/mandalart'
+import { MindMapView, type MenuItem } from '../view/mindmap'
 import './obsidian.css'
 import { isMindmap } from './document'
 import { strings } from './strings'
@@ -7,6 +9,20 @@ import { strings } from './strings'
 const t = strings()
 
 const VIEW = 'gaji-mindmap'
+const MANDALART = 'gaji-mandalart'
+const MANDALART_ICON = 'layout-grid'
+
+/** The map's menu items, drawn as Obsidian's own menu. */
+function showMenu(items: MenuItem[], event: MouseEvent) {
+  const menu = new Menu()
+  for (const item of items) {
+    menu.addItem((m) => {
+      m.setTitle(item.title).setIcon(item.icon).onClick(item.run)
+      if (item.danger) m.setWarning(true)
+    })
+  }
+  menu.showAtMouseEvent(event)
+}
 /** Lucide icon for Gaji: a root with branches. (The fork icon is already taken by Mindmap NextGen.) */
 const ICON = 'network'
 
@@ -56,16 +72,7 @@ class GajiView extends TextFileView {
         fallbackTitle: title,
         strings: t,
         // Right-click and two-finger click open Obsidian's own menu.
-        onNodeMenu: (items, event) => {
-          const menu = new Menu()
-          for (const item of items) {
-            menu.addItem((m) => {
-              m.setTitle(item.title).setIcon(item.icon).onClick(item.run)
-              if (item.danger) m.setWarning(true)
-            })
-          }
-          menu.showAtMouseEvent(event)
-        },
+        onNodeMenu: showMenu,
         // `[[` offers the vault's notes, best matches first, linked the way Obsidian would link them.
         suggestLinks: (query) => {
           const source = this.file?.path ?? ''
@@ -100,6 +107,71 @@ class GajiView extends TextFileView {
   clear() {}
 }
 
+/** A note marked `mandalart: true`, shown as the 9×9 grid. */
+class MandalartFileView extends TextFileView {
+  private grid: MandalartView | null = null
+
+  constructor(
+    leaf: WorkspaceLeaf,
+    private plugin: GajiPlugin,
+  ) {
+    super(leaf)
+  }
+
+  getViewType() {
+    return MANDALART
+  }
+
+  getDisplayText() {
+    return this.file?.basename ?? t.mandalart
+  }
+
+  getIcon() {
+    return MANDALART_ICON
+  }
+
+  async onOpen() {
+    this.contentEl.addClass('gaji-view')
+    this.addAction('file-text', t.openAsMarkdown, () => void this.plugin.showAsMarkdown(this.leaf))
+  }
+
+  async onClose() {
+    this.grid?.destroy()
+    this.grid = null
+  }
+
+  getViewData() {
+    return this.data
+  }
+
+  setViewData(data: string, clear: boolean) {
+    const title = this.file?.basename ?? ''
+    if (!this.grid) {
+      this.data = data
+      this.grid = new MandalartView(this.contentEl, {
+        markdown: data,
+        fallbackTitle: title,
+        strings: t,
+        onChange: (next) => {
+          this.data = next
+          this.requestSave()
+        },
+        onOpenLink: (link) => {
+          if (link.kind === 'url') window.open(link.target)
+          else void this.app.workspace.openLinkText(link.target, this.file?.path ?? '', false)
+        },
+        onNodeMenu: showMenu,
+      })
+      return
+    }
+    const unchanged = !clear && this.grid.getMarkdown() === data
+    this.data = data
+    if (!unchanged) this.grid.setMarkdown(data, title)
+  }
+
+  clear() {}
+}
+
 export default class GajiPlugin extends Plugin {
   /** Leaves where the user asked to see a mind map note as plain Markdown, by file path. */
   private asMarkdown = new WeakMap<WorkspaceLeaf, string>()
@@ -108,6 +180,7 @@ export default class GajiPlugin extends Plugin {
 
   async onload() {
     this.registerView(VIEW, (leaf) => new GajiView(leaf, this))
+    this.registerView(MANDALART, (leaf) => new MandalartFileView(leaf, this))
 
     this.addCommand({
       id: 'toggle',
@@ -115,8 +188,9 @@ export default class GajiPlugin extends Plugin {
       checkCallback: (checking) => {
         const leaf = this.app.workspace.getMostRecentLeaf()
         const view = leaf?.view
-        if (!leaf || !(view instanceof GajiView || (view instanceof MarkdownView && view.file))) return false
-        if (!checking) void (view instanceof GajiView ? this.showAsMarkdown(leaf) : this.showAsMap(leaf))
+        const shown = view instanceof GajiView || view instanceof MandalartFileView
+        if (!leaf || !(shown || (view instanceof MarkdownView && view.file))) return false
+        if (!checking) void (shown ? this.showAsMarkdown(leaf) : this.showAsMap(leaf))
         return true
       },
     })
@@ -125,6 +199,12 @@ export default class GajiPlugin extends Plugin {
       id: 'new',
       name: t.create,
       callback: () => void this.createMap(),
+    })
+
+    this.addCommand({
+      id: 'new-mandalart',
+      name: t.createMandalart,
+      callback: () => void this.createMandalart(),
     })
 
     this.registerEvent(
@@ -162,7 +242,8 @@ export default class GajiPlugin extends Plugin {
   }
 
   async showAsMarkdown(leaf: WorkspaceLeaf) {
-    const file = leaf.view instanceof GajiView ? leaf.view.file : null
+    const view = leaf.view
+    const file = view instanceof GajiView || view instanceof MandalartFileView ? view.file : null
     if (!file) return
     this.asMarkdown.set(leaf, file.path)
     await leaf.setViewState({ type: 'markdown', state: { file: file.path }, active: true })
@@ -172,7 +253,9 @@ export default class GajiPlugin extends Plugin {
     const file = leaf.view instanceof MarkdownView ? leaf.view.file : null
     if (!file) return
     this.asMarkdown.delete(leaf)
-    await leaf.setViewState({ type: VIEW, state: { file: file.path }, active: true })
+    // A mandalart note opens as its grid; any other note as a mind map.
+    const type = isMandalart(await this.app.vault.cachedRead(file)) ? MANDALART : VIEW
+    await leaf.setViewState({ type, state: { file: file.path }, active: true })
   }
 
 
@@ -181,10 +264,21 @@ export default class GajiPlugin extends Plugin {
     const file = leaf.view.file
     if (!file || file.extension !== 'md' || this.asMarkdown.get(leaf) === file.path) return
     const data = await this.app.vault.cachedRead(file)
-    if (!isMindmap(data)) return
+    const type = isMandalart(data) ? MANDALART : isMindmap(data) ? VIEW : null
+    if (!type) return
     // The leaf may have moved on while the file was being read.
     if (!(leaf.view instanceof MarkdownView) || leaf.view.file !== file) return
-    await leaf.setViewState({ type: VIEW, state: { file: file.path }, active: true })
+    await leaf.setViewState({ type, state: { file: file.path }, active: true })
+  }
+
+  private async createMandalart() {
+    const active = this.app.workspace.getActiveFile()
+    const folder = this.app.fileManager.getNewFileParent(active?.path ?? '')
+    const prefix = folder.isRoot() ? '' : `${folder.path}/`
+    let name = t.mandalart
+    for (let n = 2; this.app.vault.getAbstractFileByPath(`${prefix}${name}.md`); n++) name = `${t.mandalart} ${n}`
+    const file = await this.app.vault.create(`${prefix}${name}.md`, mandalartTemplate(name))
+    await this.app.workspace.getLeaf(false).setViewState({ type: MANDALART, state: { file: file.path }, active: true })
   }
 
   private async createMap() {

@@ -76,6 +76,31 @@ Type `[[` while editing a node to pick a note, as in Obsidian: matching notes ap
 
 Write `[[Note name]]`, `[[Note name|label]]` or a web address in a node. Links appear underlined; select one to follow it. Wiki links open in Obsidian as usual, web addresses open in your browser.
 
+## Mandalart
+
+Gaji also shows a goal as a mandalart: one goal in the centre, eight areas around it, and eight actions around each area, in a 9×9 grid. Run **Create new mandalart** from the command palette, or add `mandalart: true` to a note's properties.
+
+It is the same kind of note, two levels deep:
+
+```markdown
+---
+mandalart: true
+---
+
+# Healthy 2027
+
+- Sleep
+	- [x] In bed by 11
+	- [ ] No phone in bed
+- Exercise
+	- [ ] Run three times a week
+```
+
+- The areas go around the centre clockwise from the top (↑ ↗ → ↘ ↓ ↙ ← ↖); each area's actions go around it the same way, in the block that sits where the area does.
+- Select a cell and type to replace it, `Space` or double-click to continue it, `Tab` to write the next cell clockwise. Arrow keys move across the whole grid; `Backspace` clears a cell.
+- `Cmd+L` makes a cell a to-do and ticks it; an area shows how many of its to-dos are done. `Cmd+J` comments, `Cmd+Shift+H` highlights, and right-click opens the cell menu.
+- Empty cells write nothing to the note until you fill them. Items past the eighth stay in the note but are not shown.
+
 ## File format
 
 ```markdown

@@ -1,0 +1,245 @@
+/*
+ * The mandalart grid, in the same voice as the mind map: cells are told apart by
+ * tone alone, colour is one small dot per area, selection inverts to ink.
+ */
+
+.gm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  --gm-size: 600px;
+  --gm-font: 12px;
+}
+
+.gm-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: calc(var(--gm-size) * 0.012 + 6px);
+  width: var(--gm-size);
+  height: var(--gm-size);
+}
+
+.gm-block {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 3px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.gm-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 8% 9%;
+  border-radius: 8px;
+  background: var(--gj-fill-1);
+  color: var(--gj-ink);
+  font-size: var(--gm-font);
+  line-height: 1.3;
+  text-align: center;
+  overflow: hidden;
+  transition: background-color 120ms ease-out, color 120ms ease-out, opacity 160ms ease-out;
+}
+
+.gm-cell:hover {
+  background: var(--gj-fill-2);
+}
+
+/* Empty actions are half a step lighter, so what is written comes forward. */
+.gm-cell.action.empty:not(.selected) {
+  background: color-mix(in srgb, var(--gj-ink) 2.5%, transparent);
+}
+
+.gm-cell.action.empty:not(.selected):hover {
+  background: var(--gj-fill-1);
+}
+
+/* Areas: a step darker, a little heavier, and their dot. */
+.gm-cell.area {
+  background: var(--gj-fill-2);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+.gm-cell.area:hover {
+  background: var(--gj-fill-3);
+}
+
+.gm-cell.area::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gm-hue);
+}
+
+/* The goal: the darkest tone and the largest type, as the root of the mind map. */
+.gm-cell.goal {
+  background: var(--gj-fill-3);
+  font-size: calc(var(--gm-font) * 1.2);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.gm-cell.selected,
+.gm-cell.selected:hover {
+  background: var(--gj-ink);
+  color: var(--gj-on-ink);
+}
+
+/* An outer block waits in the background until its area has a name. */
+.gm-cell.action.idle {
+  opacity: 0.45;
+}
+
+.gm-cell.action.idle.selected {
+  opacity: 1;
+}
+
+.gm-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  max-width: 100%;
+  overflow: hidden;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  caret-color: transparent;
+  cursor: default;
+}
+
+.gm-cell.selected .gm-label {
+  -webkit-line-clamp: 7;
+}
+
+.gm-label::selection {
+  background: transparent;
+}
+
+.gm-cell.editing .gm-label {
+  caret-color: currentColor;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.gm-cell.editing .gm-label::selection {
+  background: color-mix(in srgb, var(--gj-on-ink) 28%, transparent);
+}
+
+/* Empty cells say what goes there only when you look at them. */
+.gm-label:empty::before {
+  content: attr(data-placeholder);
+  opacity: 0;
+  font-weight: 400;
+  transition: opacity 120ms ease-out;
+}
+
+.gm-cell:hover .gm-label:empty::before,
+.gm-cell.selected .gm-label:empty::before {
+  opacity: 0.4;
+}
+
+.gm-cell .gj-comment {
+  margin-top: 3px;
+  font-size: 0.85em;
+}
+
+/* To-dos: the same box as in the mind map, in the corner of the cell. */
+.gm-check {
+  display: none;
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1.25px var(--gj-ink-3);
+  cursor: pointer;
+}
+
+.gm-cell[data-task='todo'] .gm-check,
+.gm-cell[data-task='done'] .gm-check {
+  display: block;
+}
+
+.gm-cell.area[data-task='todo'] .gm-check,
+.gm-cell.area[data-task='done'] .gm-check {
+  left: 18px;
+}
+
+.gm-cell[data-task='done'] .gm-check {
+  box-shadow: none;
+  background: var(--gj-ink-2);
+}
+
+.gm-cell[data-task='done'] .gm-check::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--gj-bg);
+  -webkit-mask: var(--gj-tick) center / 100% no-repeat;
+  mask: var(--gj-tick) center / 100% no-repeat;
+}
+
+.gm-cell[data-task='done'] .gm-label {
+  color: var(--gj-ink-2);
+  text-decoration: line-through;
+  text-decoration-color: var(--gj-ink-3);
+}
+
+.gm-cell.selected .gm-check {
+  box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--gj-on-ink) 55%, transparent);
+}
+
+.gm-cell.selected[data-task='done'] .gm-check {
+  background: color-mix(in srgb, var(--gj-on-ink) 70%, transparent);
+}
+
+.gm-cell.selected[data-task='done'] .gm-check::after {
+  background: var(--gj-ink);
+}
+
+.gm-cell.selected[data-task='done'] .gm-label {
+  color: color-mix(in srgb, var(--gj-on-ink) 70%, transparent);
+}
+
+/* Progress of an area, under its name in the outer block. */
+.gm-meta {
+  position: absolute;
+  right: 0;
+  bottom: 5px;
+  left: 0;
+  color: var(--gj-ink-3);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.gm-meta:empty {
+  display: none;
+}
+
+.gm-cell.selected .gm-meta {
+  color: color-mix(in srgb, var(--gj-on-ink) 55%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gm-cell,
+  .gm-label:empty::before {
+    transition: none;
+  }
+}
