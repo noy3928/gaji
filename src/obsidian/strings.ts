@@ -15,6 +15,13 @@ const en = {
   code: 'Code',
   hiddenContent: 'Shown in the Markdown view',
   toggleTask: 'Mark done (⌘L)',
+  menuComment: 'Add comment',
+  menuEditComment: 'Edit comment',
+  menuHighlight: 'Highlight',
+  menuUnhighlight: 'Remove highlight',
+  menuConnect: 'Connect to another node',
+  menuTask: 'Turn into a task',
+  menuDelete: 'Delete',
 }
 
 const ko: typeof en = {
@@ -32,6 +39,13 @@ const ko: typeof en = {
   code: '코드',
   hiddenContent: '마크다운에서 볼 수 있는 내용',
   toggleTask: '완료 표시 (⌘L)',
+  menuComment: '코멘트 달기',
+  menuEditComment: '코멘트 고치기',
+  menuHighlight: '하이라이트',
+  menuUnhighlight: '하이라이트 지우기',
+  menuConnect: '다른 노드와 잇기',
+  menuTask: '할 일로 바꾸기',
+  menuDelete: '지우기',
 }
 
 /** Interface text in Obsidian's language: Korean when Obsidian is set to Korean, English otherwise. */

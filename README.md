@@ -37,6 +37,8 @@ Notes that have `mindmap: true` in their properties open as a mind map automatic
 | `Cmd+/` | Collapse or expand |
 | `Cmd+L` | Add a checkbox or tick it (`Cmd+Shift+L`: remove the checkbox) |
 | `Cmd+Enter` | Follow the first link in the node |
+| `Cmd+J` | Write a comment on the node |
+| `Cmd+Shift+H` | Highlight the node, or remove its highlight |
 | `Cmd+K` | Connect to another node: move with the arrow keys, `Enter` to connect, `Esc` to stop |
 | `Cmd+Z` / `Cmd+Shift+Z` | Undo / redo |
 
@@ -51,6 +53,12 @@ On Windows and Linux, use `Ctrl` for `Cmd` and `Alt` for `Option`.
 - Select the number badge on a collapsed node, or **Option-click** a node, to collapse or expand it.
 - **Scroll** with two fingers to pan, **pinch** to zoom.
 
+### Comments and highlights
+
+- **Comment**: `Cmd+J` opens the node with the caret in a comment. It shows under the node in smaller, quieter type, and is saved as an Obsidian comment (`%%…%%`), which Obsidian's reading view hides. A comment left empty disappears.
+- **Highlight**: `Cmd+Shift+H` marks the whole node as `==…==`. Highlights, here and inside text, are drawn as a marker stroke across the lower part of the line rather than a filled box.
+- **Node menu**: right-click a node, or click it with two fingers on a trackpad, for comment, highlight, connect, task and delete. In Obsidian this is Obsidian's own menu.
+
 ### Formatting
 
 `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlight==` and `` `code` `` show formatted in the map. The selected node shows what you typed, so you can edit the marks.
@@ -62,6 +70,9 @@ When two nodes far apart in the map are about the same thing, connect them: drag
 Connections are written as Obsidian links within the note, so they work in Obsidian too. The node you connect to gets a block id at the end (`^k3x9q2`) and the other node gets a link to it (`[[#^k3x9q2]]`); a section is linked by its heading (`[[#Health]]`). The map hides both, and dims them while you edit. Selecting the link in Obsidian, or `Cmd+Enter` in the map, jumps to the other node.
 
 ### Links
+
+Type `[[` while editing a node to pick a note, as in Obsidian: matching notes appear under the node; use the arrow keys and `Enter` or `Tab`, or click one. `[[#` offers the sections (headings) of the map itself. `Esc` closes the list and keeps editing.
+
 
 Write `[[Note name]]`, `[[Note name|label]]` or a web address in a node. Links appear underlined; select one to follow it. Wiki links open in Obsidian as usual, web addresses open in your browser.
 

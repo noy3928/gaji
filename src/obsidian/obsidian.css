@@ -12,6 +12,9 @@
   --gj-fill-3: rgba(29, 29, 31, 0.14);
   --gj-on-ink: #ffffff;
   --gj-edge-opacity: 0.2;
+  --gj-material: var(--background-secondary);
+  --gj-danger: var(--text-error);
+  --gj-highlight: color-mix(in srgb, #f2c94c 55%, transparent);
 }
 
 .theme-dark .gj {
@@ -24,4 +27,7 @@
   --gj-fill-3: rgba(245, 245, 247, 0.18);
   --gj-on-ink: #161617;
   --gj-edge-opacity: 0.26;
+  --gj-material: var(--background-secondary);
+  --gj-danger: var(--text-error);
+  --gj-highlight: color-mix(in srgb, #f2c94c 38%, transparent);
 }

@@ -38,6 +38,8 @@ const SHORTCUTS: [string, string][] = [
   ['⌥ ↑ ↓', '순서 바꾸기'],
   ['⌘ /', '접기 · 펼치기'],
   ['⌘ K', '다른 노드와 잇기'],
+  ['⌘ J', '코멘트'],
+  ['⇧ ⌘ H', '하이라이트'],
   ['⌘ L', '할 일 체크'],
   ['[[이름]]', '링크'],
   ['⌘ Enter', '링크 열기'],
@@ -76,6 +78,15 @@ export class App {
       marker: true,
       onChange: (markdown, title) => this.changed(markdown, title),
       onOpenLink: (link) => void this.follow(link),
+      // `[[` offers the other mind maps in the folder.
+      suggestLinks: async (query) => {
+        const q = query.trim().toLowerCase()
+        const docs = await this.host.list()
+        return docs
+          .filter((d) => d.id !== this.docId && (d.title || d.id).toLowerCase().includes(q))
+          .sort((a, b) => b.modified - a.modified)
+          .map((d) => ({ title: d.title || d.id, link: d.id }))
+      },
     })
     this.buildChrome()
 

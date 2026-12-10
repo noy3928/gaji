@@ -8,6 +8,8 @@ export type Inline =
   /** A link to another node of the same map (`[[#^id]]`). Shown as a line, not as text, unless it has a label. */
   | { kind: 'ref'; text: string; link: Link }
   | { kind: 'code'; text: string }
+  /** An Obsidian comment (`%%…%%`): shown quietly under the node's text. */
+  | { kind: 'comment'; text: string }
   | { kind: 'strong' | 'em' | 'strike' | 'mark'; children: Inline[] }
 
 const MARKS: [string, 'strong' | 'em' | 'strike' | 'mark'][] = [
@@ -35,8 +37,14 @@ const isWord = (ch: string | undefined) => ch !== undefined && /[\p{L}\p{N}]/u.t
 export function parseInline(text: string): Inline[] {
   const links: { raw: string; seg: { text: string; link: Link }; ref: boolean }[] = []
   let source = ''
+  // Comments are taken out first and shown after the text, whatever their place in it.
+  const comments: string[] = []
+  const body = text.replace(/%%([\s\S]*?)%%/g, (_, c: string) => {
+    if (c.trim()) comments.push(c.trim())
+    return ''
+  })
   // A block id (` ^abc123`) only names the node for links; it is not shown.
-  for (const seg of parseLinks(text.replace(BLOCK_ID, ''))) {
+  for (const seg of parseLinks(body.replace(BLOCK_ID, '').trimEnd())) {
     if (seg.link) {
       source += String.fromCharCode(SLOT + links.length)
       const ref = seg.link.kind === 'wiki' && seg.link.target.startsWith('#')
@@ -101,7 +109,7 @@ export function parseInline(text: string): Inline[] {
     return { nodes, at: i, closed: false }
   }
 
-  return parse(0, null, 0).nodes
+  return [...parse(0, null, 0).nodes, ...comments.map((c): Inline => ({ kind: 'comment', text: c }))]
 }
 
 /** Whether a node's text shows any differently from how it is typed. */

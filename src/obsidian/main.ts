@@ -1,4 +1,4 @@
-import { MarkdownView, Plugin, TextFileView, TFile, type WorkspaceLeaf } from 'obsidian'
+import { MarkdownView, Menu, Plugin, prepareFuzzySearch, TextFileView, TFile, type WorkspaceLeaf } from 'obsidian'
 import { MindMapView } from '../view/mindmap'
 import './obsidian.css'
 import { isMindmap } from './document'
@@ -54,7 +54,32 @@ class GajiView extends TextFileView {
         markdown: data,
         // A note without a `# Title` shows its file name in the centre; nothing is added to the note.
         fallbackTitle: title,
-        strings: { topic: t.topic, idea: t.idea, addBranch: t.addBranch, toggleTask: t.toggleTask },
+        strings: t,
+        // Right-click and two-finger click open Obsidian's own menu.
+        onNodeMenu: (items, event) => {
+          const menu = new Menu()
+          for (const item of items) {
+            menu.addItem((m) => {
+              m.setTitle(item.title).setIcon(item.icon).onClick(item.run)
+              if (item.danger) m.setWarning(true)
+            })
+          }
+          menu.showAtMouseEvent(event)
+        },
+        // `[[` offers the vault's notes, best matches first, linked the way Obsidian would link them.
+        suggestLinks: (query) => {
+          const source = this.file?.path ?? ''
+          const match = prepareFuzzySearch(query.trim())
+          const files = this.app.vault.getFiles().filter((f) => f.extension === 'md' || query.includes('.'))
+          const scored = query.trim()
+            ? files.map((f) => ({ f, r: match(f.path) })).filter((x) => x.r).sort((a, b) => b.r!.score - a.r!.score)
+            : files.sort((a, b) => b.stat.mtime - a.stat.mtime).map((f) => ({ f, r: null }))
+          return scored.slice(0, 8).map(({ f }) => ({
+            title: f.extension === 'md' ? f.basename : f.name,
+            detail: f.parent && !f.parent.isRoot() ? f.parent.path : undefined,
+            link: this.app.metadataCache.fileToLinktext(f, source, true),
+          }))
+        },
         onChange: (next) => {
           this.data = next
           this.requestSave()

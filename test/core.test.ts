@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { dropEmptyComments, openComment, splitTail, toggleHighlight } from '../src/core/annotate'
 import { parseInline, type Inline } from '../src/core/inline'
 import { findRefs, resolveRef, toggleRef } from '../src/core/refs'
 import { isMindmap } from '../src/obsidian/document'
@@ -496,5 +497,37 @@ describe('connections between nodes', () => {
     expect(nodes.map((n) => n.kind)).toEqual(['text', 'ref'])
     expect(nodes[1]).toMatchObject({ text: '' })
     expect(parseInline('[[#^id1x|잠 참고]]')[0]).toMatchObject({ kind: 'ref', text: '잠 참고' })
+  })
+})
+
+describe('comments and highlights', () => {
+  it('shows a comment after the text, wherever it is written', () => {
+    const nodes = parseInline('잠 더 자기 %%정말 가능할까%% **매일**')
+    expect(nodes.map((n) => n.kind)).toEqual(['text', 'strong', 'comment'])
+    expect(nodes[2]).toEqual({ kind: 'comment', text: '정말 가능할까' })
+    expect(parseInline('a %%  %%').map((n) => n.kind)).toEqual(['text'])
+  })
+
+  it('opens a new comment before the block id, or goes into the existing one', () => {
+    const fresh = openComment('잠 더 자기 [[#^b]] ^a1')
+    expect(fresh.text).toBe('잠 더 자기 [[#^b]] %%  %% ^a1')
+    expect(fresh.text.slice(0, fresh.caret)).toBe('잠 더 자기 [[#^b]] %% ')
+    const again = openComment('잠 %%메모%% ^a1')
+    expect(again.text).toBe('잠 %%메모%% ^a1')
+    expect(again.text.slice(0, again.caret)).toBe('잠 %%메모')
+    expect(dropEmptyComments('잠 더 자기 %%  %% ^a1')).toBe('잠 더 자기 ^a1')
+  })
+
+  it('highlights the text only, leaving comments, links and the block id outside', () => {
+    expect(splitTail('a b %%c%% [[#^x]] ^id')).toEqual({ main: 'a b', tail: ' %%c%% [[#^x]] ^id' })
+    expect(toggleHighlight('a b %%c%% ^id')).toBe('==a b== %%c%% ^id')
+    expect(toggleHighlight('==a b== %%c%% ^id')).toBe('a b %%c%% ^id')
+    expect(toggleHighlight('[ ] 할 일')).toBe('==[ ] 할 일==')
+    expect(toggleHighlight('')).toBe('')
+  })
+
+  it('round-trips through the note unchanged', () => {
+    const note = '# T\n\n- ==잠 더 자기== %%정말?%% ^a1\n'
+    expect(toMarkdown(parseMarkdown(note))).toBe(note)
   })
 })

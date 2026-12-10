@@ -1,5 +1,6 @@
 import './mindmap.css'
 import { layout, planRootDrop, type Placed } from '../core/layout'
+import { dropEmptyComments, openComment, toggleHighlight } from '../core/annotate'
 import { hasInline, parseInline, type Inline } from '../core/inline'
 import { parseLinks, type Link } from '../core/links'
 import { findRefs, randomBlockId, resolveRef, toggleRef, type Ref } from '../core/refs'
@@ -34,6 +35,33 @@ export interface MindMapStrings {
   code: string
   /** Tooltip of those marks. */
   hiddenContent: string
+  /** The node menu (right-click or two-finger click). */
+  menuComment: string
+  menuEditComment: string
+  menuHighlight: string
+  menuUnhighlight: string
+  menuConnect: string
+  menuTask: string
+  menuDelete: string
+}
+
+/** One entry of the node menu. A host may draw it with its own menu (Obsidian does). */
+export interface MenuItem {
+  title: string
+  /** A Lucide icon name, for hosts that show icons. */
+  icon: string
+  /** The shortcut that does the same, shown beside the title. */
+  keys?: string
+  /** Set for an action that removes something. */
+  danger?: boolean
+  run: () => void
+}
+
+/** A note to offer after `[[`. `link` is what goes between the brackets. */
+export interface LinkSuggestion {
+  title: string
+  detail?: string
+  link: string
 }
 
 const DEFAULT_STRINGS: MindMapStrings = {
@@ -45,6 +73,13 @@ const DEFAULT_STRINGS: MindMapStrings = {
   text: '글',
   code: '코드',
   hiddenContent: '마크다운에서 볼 수 있는 내용',
+  menuComment: '코멘트 달기',
+  menuEditComment: '코멘트 고치기',
+  menuHighlight: '하이라이트',
+  menuUnhighlight: '하이라이트 지우기',
+  menuConnect: '다른 노드와 잇기',
+  menuTask: '할 일로 바꾸기',
+  menuDelete: '지우기',
 }
 
 export interface MindMapOptions {
@@ -54,6 +89,10 @@ export interface MindMapOptions {
   /** When saving, make sure the note says `mindmap: true`. */
   marker?: boolean
   strings?: Partial<MindMapStrings>
+  /** Draws the node menu with the host's own UI. Without it the map draws its own. */
+  onNodeMenu?: (items: MenuItem[], event: MouseEvent) => void
+  /** Notes to offer while typing `[[query`. Links to this map's sections (`[[#`) are offered by the map itself. */
+  suggestLinks?: (query: string) => LinkSuggestion[] | Promise<LinkSuggestion[]>
   /** Called when a link inside a node is followed. */
   onOpenLink?: (link: Link) => void
   /** Called after every committed change with the serialized document. */
@@ -117,7 +156,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const BRANCH_HUES = [28, 75, 150, 215, 262, 305, 350]
 const branchColor = (branch: number) => `oklch(0.68 0.13 ${BRANCH_HUES[branch % BRANCH_HUES.length]})`
 const SHORTCUT_KEYS: Record<string, string> = {
-  KeyZ: 'z', KeyL: 'l', KeyK: 'k', Slash: '/', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
+  KeyZ: 'z', KeyL: 'l', KeyK: 'k', KeyJ: 'j', KeyH: 'h', Slash: '/', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
 }
 const MIN_SCALE = 0.25
 const MAX_SCALE = 2.5
@@ -158,6 +197,10 @@ export class MindMapView {
   private draft: SVGPathElement
   /** Set while choosing, with the keyboard, which node the selected one connects to (⌘K). */
   private linkFrom: string | null = null
+  /** The map's own node menu, when the host does not draw one. */
+  private menu: HTMLDivElement | null = null
+  /** Suggestions after `[[` while editing: where the `[[` starts, what is offered, which is chosen. */
+  private suggest: { el: HTMLDivElement; start: number; items: LinkSuggestion[]; index: number; query: string } | null = null
 
   private raf = 0
   private lastFrame = 0
@@ -213,6 +256,7 @@ export class MindMapView {
     this.el.addEventListener('beforeinput', this.onBeforeInput)
     this.el.addEventListener('compositionstart', this.onCompositionStart)
     this.el.addEventListener('input', this.onInput)
+    this.el.addEventListener('contextmenu', this.onContextMenu)
     this.el.addEventListener('focusout', this.onFocusOut)
     // Typing near the edge must never scroll the canvas itself.
     this.el.addEventListener('scroll', () => this.el.scrollTo(0, 0))
@@ -373,15 +417,15 @@ export class MindMapView {
     it.shown = shown
     // The selected node shows what was typed (`**bold**`, `[[Note]]`); the rest show it formatted.
     if (raw) {
-      // As typed, but with the bookkeeping of connections (`^id`, `[[#^id]]`) set back.
-      const parts = it.node.text.split(/(\[\[#[^\]]*\]\]|\s\^[A-Za-z0-9-]+\s*$)/)
+      // As typed, but with comments and the bookkeeping of connections (`^id`, `[[#^id]]`) set back.
+      const parts = it.node.text.split(/(%%[\s\S]*?%%|\[\[#[^\]]*\]\]|\s\^[A-Za-z0-9-]+\s*$)/)
       if (parts.length === 1) it.label.textContent = it.node.text
       else
         it.label.replaceChildren(
-          ...parts.filter(Boolean).map((part, i) => {
-            if (i % 2 === 0 && !/^(\[\[#|\s\^)/.test(part)) return this.doc.createTextNode(part)
+          ...parts.filter(Boolean).map((part) => {
+            if (!/^(%%|\[\[#|\s\^)/.test(part)) return this.doc.createTextNode(part)
             const span = this.make('span')
-            span.className = 'gj-raw-ref'
+            span.className = part.startsWith('%%') ? 'gj-raw-comment' : 'gj-raw-ref'
             span.textContent = part
             return span
           }),
@@ -424,6 +468,12 @@ export class MindMapView {
         span.dataset.target = n.link.target
         span.textContent = n.text
         return span
+      }
+      case 'comment': {
+        const note = this.make('span')
+        note.className = 'gj-comment'
+        note.textContent = n.text
+        return note
       }
       default: {
         const tag = ({ strong: 'strong', em: 'em', strike: 's', mark: 'mark' } as const)[n.kind]
@@ -790,6 +840,7 @@ export class MindMapView {
 
   private onWheel = (e: WheelEvent) => {
     e.preventDefault()
+    this.closeMenu()
     this.grabView()
     if (e.ctrlKey || e.metaKey) {
       this.zoomAt(e.clientX, e.clientY, this.vs.value * Math.exp(-e.deltaY * 0.01))
@@ -822,8 +873,10 @@ export class MindMapView {
   }
 
   private onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || this.gesture) return
     const target = e.target as HTMLElement
+    if (target.closest('.gj-menu, .gj-suggest')) return
+    this.closeMenu()
+    if (e.button !== 0 || this.gesture) return
     const nodeEl = target.closest<HTMLElement>('.gj-node')
     const id = nodeEl?.dataset.id
     this.trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }]
@@ -1052,6 +1105,236 @@ export class MindMapView {
     this.select(fromId)
   }
 
+  // ───────────────────────── node menu ─────────────────────────
+
+  private onContextMenu = (e: MouseEvent) => {
+    const id = (e.target as HTMLElement).closest<HTMLElement>('.gj-node')?.dataset.id
+    if (!id || !this.items.has(id) || (e.target as HTMLElement).closest('.gj-menu, .gj-suggest')) return
+    e.preventDefault()
+    if (this.mode === 'editing' && id === this.selectedId) this.commitEdit()
+    this.closeMenu()
+    if (id !== this.selectedId) this.select(id)
+    const items = this.menuItems(id)
+    if (this.opts.onNodeMenu) this.opts.onNodeMenu(items, e)
+    else this.openMenu(items, e.clientX, e.clientY)
+  }
+
+  private menuItems(id: string): MenuItem[] {
+    const node = findNode(this.root, id)
+    if (!node) return []
+    const t = this.strings
+    const isRoot = node === this.root
+    const items: MenuItem[] = []
+    if (!isRoot) {
+      const hasComment = /%%[\s\S]*?%%/.test(node.text)
+      items.push({ title: hasComment ? t.menuEditComment : t.menuComment, icon: 'message-square', keys: '⌘J', run: () => this.writeComment() })
+    }
+    const lit = toggleHighlight(node.text).length < node.text.length
+    items.push({ title: lit ? t.menuUnhighlight : t.menuHighlight, icon: 'highlighter', keys: '⇧⌘H', run: () => this.toggleNodeHighlight() })
+    if (!isRoot) {
+      items.push({ title: t.menuConnect, icon: 'spline', keys: '⌘K', run: () => this.startLinking() })
+      if (node.task === undefined && node.heading === undefined)
+        items.push({ title: t.menuTask, icon: 'square-check', keys: '⌘L', run: () => this.toggleTask(id) })
+      items.push({ title: t.menuDelete, icon: 'trash-2', keys: '⌫', danger: true, run: () => this.deleteSelected() })
+    }
+    return items
+  }
+
+  private openMenu(items: MenuItem[], clientX: number, clientY: number) {
+    const menu = this.make('div')
+    menu.className = 'gj-menu'
+    for (const item of items) {
+      const row = this.make('button')
+      row.className = item.danger ? 'gj-menu-item danger' : 'gj-menu-item'
+      const title = this.make('span')
+      title.textContent = item.title
+      row.append(title)
+      if (item.keys) {
+        const keys = this.make('span')
+        keys.className = 'gj-menu-keys'
+        keys.textContent = item.keys
+        row.append(keys)
+      }
+      row.addEventListener('click', () => {
+        this.closeMenu()
+        item.run()
+      })
+      menu.append(row)
+    }
+    this.el.append(menu)
+    // Open where the click was, kept inside the map.
+    const box = this.el.getBoundingClientRect()
+    const x = Math.min(clientX - box.left, box.width - menu.offsetWidth - 8)
+    const y = Math.min(clientY - box.top, box.height - menu.offsetHeight - 8)
+    menu.style.left = `${Math.max(8, x)}px`
+    menu.style.top = `${Math.max(8, y)}px`
+    menu.style.transformOrigin = `${clientX - box.left - x}px ${clientY - box.top - y}px`
+    this.menu = menu
+  }
+
+  private closeMenu() {
+    this.menu?.remove()
+    this.menu = null
+  }
+
+  // ───────────────────────── [[ link suggestions ─────────────────────────
+
+  /** Text of the label up to the caret, or null when the caret is not in the label being edited. */
+  private textBeforeCaret(it: Item) {
+    const sel = this.doc.getSelection()
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return null
+    const caret = sel.getRangeAt(0)
+    if (!it.label.contains(caret.startContainer)) return null
+    const before = this.doc.createRange()
+    before.selectNodeContents(it.label)
+    before.setEnd(caret.startContainer, caret.startOffset)
+    return before.toString()
+  }
+
+  private updateSuggest() {
+    const it = this.selectedId ? this.items.get(this.selectedId) : null
+    const before = it && this.mode === 'editing' ? this.textBeforeCaret(it) : null
+    const open = before === null ? null : /\[\[([^[\]|]*)$/.exec(before)
+    if (!it || !open || before === null) return this.closeSuggest()
+    const query = open[1]
+    const start = before.length - open[0].length
+    if (this.suggest && this.suggest.query === query && this.suggest.start === start) return
+    if (!this.suggest) {
+      const el = this.make('div')
+      el.className = 'gj-suggest'
+      this.el.append(el)
+      this.suggest = { el, start, items: [], index: 0, query }
+    }
+    this.suggest.start = start
+    this.suggest.query = query
+    const asked = query
+    void Promise.resolve(this.findSuggestions(query)).then((items) => {
+      if (!this.suggest || this.suggest.query !== asked) return
+      this.suggest.items = items.slice(0, 8)
+      this.suggest.index = 0
+      this.drawSuggest()
+    })
+  }
+
+  /** `[[#…` offers this map's sections; anything else is asked of the host. */
+  private findSuggestions(query: string): LinkSuggestion[] | Promise<LinkSuggestion[]> {
+    if (query.startsWith('#')) {
+      const q = query.slice(1).trim().toLowerCase()
+      const out: LinkSuggestion[] = []
+      const walk = (n: MNode) => {
+        if (n.heading !== undefined && n.text.toLowerCase().includes(q)) out.push({ title: n.text, detail: '#'.repeat(n.heading), link: `#${n.text.trim()}` })
+        n.children.forEach(walk)
+      }
+      walk(this.root)
+      return out
+    }
+    return this.opts.suggestLinks?.(query) ?? []
+  }
+
+  private drawSuggest() {
+    const sg = this.suggest
+    const it = this.selectedId ? this.items.get(this.selectedId) : null
+    if (!sg || !it) return
+    sg.el.classList.toggle('empty', !sg.items.length)
+    if (!sg.items.length) return
+    sg.el.replaceChildren(
+      ...sg.items.map((item, i) => {
+        const row = this.make('div')
+        row.className = i === sg.index ? 'gj-suggest-item chosen' : 'gj-suggest-item'
+        const title = this.make('span')
+        title.className = 'gj-suggest-title'
+        title.textContent = item.title
+        row.append(title)
+        if (item.detail) {
+          const detail = this.make('span')
+          detail.className = 'gj-suggest-detail'
+          detail.textContent = item.detail
+          row.append(detail)
+        }
+        row.addEventListener('pointerdown', (e) => {
+          e.preventDefault() // keep the caret in the node
+          this.acceptSuggest(item)
+        })
+        return row
+      }),
+    )
+    // Just under the node being edited, kept inside the map.
+    const box = this.el.getBoundingClientRect()
+    const r = it.el.getBoundingClientRect()
+    const x = Math.min(r.left - box.left, box.width - sg.el.offsetWidth - 8)
+    const below = r.bottom - box.top + 6
+    const y = below + sg.el.offsetHeight > box.height - 8 ? r.top - box.top - sg.el.offsetHeight - 6 : below
+    sg.el.style.left = `${Math.max(8, x)}px`
+    sg.el.style.top = `${Math.max(8, y)}px`
+  }
+
+  /** Replaces `[[query` with the full link and puts the caret after it. */
+  private acceptSuggest(item: LinkSuggestion) {
+    const sg = this.suggest
+    const it = this.selectedId ? this.items.get(this.selectedId) : null
+    if (!sg || !it) return
+    const before = this.textBeforeCaret(it) ?? ''
+    const all = it.label.textContent ?? ''
+    // Brackets the writer already closed are not doubled.
+    const after = all.slice(before.length).replace(/^[^[\]]*\]\]/, '')
+    const link = `[[${item.link}]]`
+    it.label.textContent = all.slice(0, sg.start) + link + after
+    this.closeSuggest()
+    this.placeCaret(it, sg.start + link.length)
+    it.node.text = oneLine(it.label.textContent)
+    this.sync()
+  }
+
+  private closeSuggest() {
+    this.suggest?.el.remove()
+    this.suggest = null
+  }
+
+  /** Opens the selected node for editing with the caret in its comment (a new one if it has none). */
+  private writeComment() {
+    const id = this.selectedId
+    const it = id ? this.items.get(id) : null
+    if (!id || !it || id === this.root.id) return
+    this.beginEdit('end')
+    const { text, caret } = openComment(it.node.text)
+    it.label.textContent = text
+    this.placeCaret(it, caret)
+    this.sync()
+    this.reveal(id)
+  }
+
+  private toggleNodeHighlight() {
+    const id = this.selectedId
+    if (!id) return
+    this.mutate(() => {
+      const node = findNode(this.root, id)
+      if (!node) return false
+      const next = toggleHighlight(node.text)
+      if (next === node.text) return false
+      node.text = next
+    })
+  }
+
+  /** Puts a collapsed caret at a character offset in the label's text. */
+  private placeCaret(it: Item, offset: number) {
+    const walker = this.doc.createTreeWalker(it.label, NodeFilter.SHOW_TEXT)
+    let left = offset
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      const len = t.textContent?.length ?? 0
+      if (left <= len) {
+        const range = this.doc.createRange()
+        range.setStart(t, left)
+        range.collapse(true)
+        const sel = this.doc.getSelection()
+        sel?.removeAllRanges()
+        sel?.addRange(range)
+        return
+      }
+      left -= len
+    }
+    this.selectLabel(it, 'end')
+  }
+
   private startLinking() {
     if (!this.selectedId || this.selectedId === this.root.id) return
     this.linkFrom = this.selectedId
@@ -1225,6 +1508,7 @@ export class MindMapView {
 
   /** Ends editing. A brand-new node left empty simply disappears again. */
   private commitEdit() {
+    this.closeSuggest()
     if (this.mode !== 'editing') return
     this.mode = 'armed'
     const id = this.selectedId
@@ -1233,7 +1517,7 @@ export class MindMapView {
     this.editIsNew = false
     if (!it || !id) return
     it.el.classList.remove('editing')
-    let text = oneLine(it.label.textContent)
+    let text = dropEmptyComments(oneLine(it.label.textContent))
     // Typing `[ ] ` in front of a branch turns it into a task, as it would in the note.
     const typed = id === this.root.id ? null : splitTask(text)
     if (typed?.task !== undefined) {
@@ -1278,6 +1562,7 @@ export class MindMapView {
     it.node.text = oneLine(it.label.textContent)
     this.sync() // the map breathes as you type
     this.reveal(this.selectedId)
+    this.updateSuggest()
   }
 
   private onFocusOut = (e: FocusEvent) => {
@@ -1468,6 +1753,31 @@ export class MindMapView {
     if (e.isComposing || e.keyCode === 229) return
     const mod = e.metaKey || e.ctrlKey
 
+    if (this.suggest && this.mode === 'editing') {
+      const sg = this.suggest
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        if (sg.items.length) sg.index = (sg.index + (e.key === 'ArrowDown' ? 1 : -1) + sg.items.length) % sg.items.length
+        this.drawSuggest()
+        return
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && sg.items.length) {
+        e.preventDefault()
+        this.acceptSuggest(sg.items[sg.index])
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        this.closeSuggest()
+        return
+      }
+    }
+    if (this.menu && e.key === 'Escape') {
+      e.preventDefault()
+      this.closeMenu()
+      return
+    }
+
     if (this.mode === 'editing') {
       if (e.key === 'Enter') {
         e.preventDefault()
@@ -1479,6 +1789,10 @@ export class MindMapView {
       } else if (e.key === 'Tab') {
         e.preventDefault()
         this.addChild()
+      } else if (mod && SHORTCUT_KEYS[e.code] === 'j') {
+        e.preventDefault()
+        this.commitEdit()
+        this.writeComment()
       } else if (mod && SHORTCUT_KEYS[e.code] === 'l') {
         e.preventDefault()
         if (this.selectedId) this.toggleTask(this.selectedId, e.shiftKey)
@@ -1524,6 +1838,9 @@ export class MindMapView {
         z: () => (e.shiftKey ? this.redo() : this.undo()),
         l: () => this.selectedId && this.toggleTask(this.selectedId, e.shiftKey),
         k: () => this.startLinking(),
+        j: () => this.writeComment(),
+        // Plain ⌘H stays the system's "hide"; with Shift it highlights.
+        h: () => e.shiftKey && this.toggleNodeHighlight(),
         '/': () => this.selectedId && this.toggleCollapse(this.selectedId),
         '0': () => this.fit(),
         '=': () => this.zoomBy(1.25),

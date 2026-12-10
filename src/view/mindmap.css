@@ -7,7 +7,10 @@
   --gj-fill-2: rgba(29, 29, 31, 0.09);
   --gj-fill-3: rgba(29, 29, 31, 0.14);
   --gj-on-ink: #ffffff;
+  --gj-material: rgba(240, 240, 237, 0.82);
+  --gj-danger: #d7372f;
   --gj-edge-opacity: 0.2;
+  --gj-highlight: color-mix(in srgb, #f2c94c 55%, transparent);
   --gj-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3.9 7.2 6.1 9.3 10.1 4.9' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   position: absolute;
@@ -35,7 +38,10 @@
     --gj-fill-2: rgba(245, 245, 247, 0.12);
     --gj-fill-3: rgba(245, 245, 247, 0.18);
     --gj-on-ink: #161617;
+    --gj-material: rgba(44, 44, 46, 0.82);
+    --gj-danger: #ff6b61;
     --gj-edge-opacity: 0.26;
+    --gj-highlight: color-mix(in srgb, #f2c94c 38%, transparent);
   }
 }
 
@@ -247,11 +253,29 @@
   color: var(--gj-ink-2);
 }
 
+/* A highlighter stroke across the lower part of the line, not a filled box. */
 .gj-mark {
-  padding: 0 2px;
-  border-radius: 3px;
-  background: color-mix(in srgb, #f2c94c 34%, transparent);
+  padding: 0 1px;
+  background: linear-gradient(transparent 58%, var(--gj-highlight) 58%, var(--gj-highlight) 92%, transparent 92%);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   color: inherit;
+}
+
+/* A comment sits under the node's text, smaller and quieter. */
+.gj-comment {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.45;
+  letter-spacing: 0;
+  color: var(--gj-ink-2);
+}
+
+.gj-raw-comment {
+  opacity: 0.55;
 }
 
 .gj-code {
@@ -498,5 +522,118 @@
 @media (prefers-reduced-motion: reduce) {
   .gj-node {
     transition: none;
+  }
+}
+
+/* ── Node menu and [[ suggestions: one floating material, no shadow, tone only ── */
+
+.gj-menu,
+.gj-suggest {
+  position: absolute;
+  z-index: 10;
+  box-sizing: border-box;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--gj-material);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--gj-ink);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.gj-menu {
+  min-width: 196px;
+  animation: gj-pop 140ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+@keyframes gj-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.gj-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  margin: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.gj-menu-item:hover {
+  background: var(--gj-fill-2);
+}
+
+.gj-menu-item.danger {
+  color: var(--gj-danger);
+}
+
+.gj-menu-keys {
+  color: var(--gj-ink-3);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.gj-suggest.empty {
+  display: none;
+}
+
+.gj-suggest {
+  width: 280px;
+  max-width: calc(100% - 16px);
+}
+
+.gj-suggest-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.gj-suggest-item.chosen {
+  background: var(--gj-fill-2);
+}
+
+.gj-suggest-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gj-suggest-detail {
+  overflow: hidden;
+  color: var(--gj-ink-3);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .gj-menu,
+  .gj-suggest {
+    /* Solid, but a step lifted from the canvas so the panel still reads as one. */
+    background: color-mix(in srgb, var(--gj-ink) 9%, var(--gj-bg));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gj-menu {
+    animation: none;
   }
 }
