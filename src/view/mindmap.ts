@@ -147,6 +147,12 @@ export class MindMapView {
   private width = 0
   private height = 0
   private fitted = false
+  /**
+   * Set when nodes were measured while the map was hidden (an Obsidian tab in the
+   * background is `display: none`): every size read as 0, so the layout stacked
+   * them all in one spot. The first resize into view measures them again.
+   */
+  private unmeasured = false
   private reduced: MediaQueryList
   private resizeObserver: ResizeObserver
   /** The document and window the map lives in — not necessarily the main ones (Obsidian popouts). */
@@ -413,6 +419,8 @@ export class MindMapView {
         it.extra.textContent = extra
         it.w = it.el.offsetWidth
         it.h = it.el.offsetHeight
+        // Even an empty node has padding, so zero means nothing is being laid out.
+        if (!it.w) this.unmeasured = true
       }
       if (!node.collapsed) node.children.forEach((c) => walk(c, depth + 1))
     }
@@ -603,6 +611,16 @@ export class MindMapView {
     const w = this.el.clientWidth
     const h = this.el.clientHeight
     if (!w || !h) return
+    if (this.unmeasured) {
+      this.unmeasured = false
+      this.width = w
+      this.height = h
+      for (const it of this.items.values()) it.sig = ''
+      this.sync(true)
+      this.fitted = true
+      this.fit(false)
+      return
+    }
     if (!this.fitted) {
       this.width = w
       this.height = h
