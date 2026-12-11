@@ -665,6 +665,7 @@ export class MindMapView {
   }
 
   private kick() {
+    this.markMoving(true)
     if (this.raf) return
     this.lastFrame = performance.now()
     this.raf = this.win.requestAnimationFrame(this.frame)
@@ -693,11 +694,31 @@ export class MindMapView {
     moving ||= v1 || v2 || v3
 
     this.draw()
+    this.markMoving(moving)
     this.raf = moving ? this.win.requestAnimationFrame(this.frame) : 0
   }
 
+  /** Holds the canvas as one layer while it moves, and lets go shortly after it stops (see CSS). */
+  private settleTimer = 0
+  private markMoving(moving: boolean) {
+    if (moving) {
+      this.win.clearTimeout(this.settleTimer)
+      this.world.classList.add('moving')
+      return
+    }
+    this.win.clearTimeout(this.settleTimer)
+    this.settleTimer = this.win.setTimeout(() => {
+      if (!this.raf) this.world.classList.remove('moving')
+    }, 140)
+  }
+
+
   private draw() {
-    this.world.style.transform = `translate(${this.vx.value}px, ${this.vy.value}px) scale(${this.vs.value})`
+    const still = this.vx.resting && this.vy.resting && this.vs.resting
+    // At rest, whole pixels: a fractional offset blurs text as much as a cached layer does.
+    const x = still ? Math.round(this.vx.value) : this.vx.value
+    const y = still ? Math.round(this.vy.value) : this.vy.value
+    this.world.style.transform = `translate(${x}px, ${y}px) scale(${this.vs.value})`
     for (const it of this.items.values()) {
       const settle = it.x.resting && it.y.resting && !it.held
       const left = it.x.value - it.w / 2

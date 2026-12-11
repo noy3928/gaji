@@ -16,7 +16,6 @@
   width: 0;
   height: 0;
   transform-origin: 0 0;
-  will-change: transform;
 }
 
 .gm-cell {
@@ -256,4 +255,12 @@
   .gm-label:empty::before {
     transition: none;
   }
+}
+
+/*
+ * Held as one layer only while it moves, for smooth motion. At rest the layer is
+ * let go, so the browser draws the text again at the current zoom and it stays sharp.
+ */
+.gm-world.moving {
+  will-change: transform;
 }

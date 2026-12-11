@@ -400,6 +400,7 @@ export class MandalartView {
   }
 
   private kick() {
+    this.markMoving(true)
     if (this.raf) return
     this.lastFrame = performance.now()
     this.raf = this.win.requestAnimationFrame(this.frame)
@@ -411,9 +412,29 @@ export class MandalartView {
     const a = this.vx.step(dt, this.viewResponse, 1)
     const b = this.vy.step(dt, this.viewResponse, 1)
     const c = this.vs.step(dt, this.viewResponse, 1)
-    this.world.style.transform = `translate(${this.vx.value}px, ${this.vy.value}px) scale(${this.vs.value})`
-    this.raf = a || b || c ? this.win.requestAnimationFrame(this.frame) : 0
+    const moving = a || b || c
+    // At rest, whole pixels: a fractional offset blurs text as much as a cached layer does.
+    const x = moving ? this.vx.value : Math.round(this.vx.value)
+    const y = moving ? this.vy.value : Math.round(this.vy.value)
+    this.world.style.transform = `translate(${x}px, ${y}px) scale(${this.vs.value})`
+    this.markMoving(moving)
+    this.raf = moving ? this.win.requestAnimationFrame(this.frame) : 0
   }
+
+  /** Holds the canvas as one layer while it moves, and lets go shortly after it stops (see CSS). */
+  private settleTimer = 0
+  private markMoving(moving: boolean) {
+    if (moving) {
+      this.win.clearTimeout(this.settleTimer)
+      this.world.classList.add('moving')
+      return
+    }
+    this.win.clearTimeout(this.settleTimer)
+    this.settleTimer = this.win.setTimeout(() => {
+      if (!this.raf) this.world.classList.remove('moving')
+    }, 140)
+  }
+
 
   private zoomAt(clientX: number, clientY: number, scale: number) {
     const box = this.el.getBoundingClientRect()
