@@ -133,6 +133,7 @@ class MandalartFileView extends TextFileView {
   async onOpen() {
     this.contentEl.addClass('gaji-view')
     this.addAction('file-text', t.openAsMarkdown, () => void this.plugin.showAsMarkdown(this.leaf))
+    this.addAction('maximize-2', t.menuExpand, () => this.grid?.expand())
   }
 
   async onClose() {
@@ -230,7 +231,11 @@ export default class GajiPlugin extends Plugin {
         if (!(view instanceof MarkdownView) || this.withButton.has(view)) return
         this.withButton.add(view)
         const button = view.addAction(ICON, t.openAsMap, () => void this.showAsMap(view.leaf))
-        this.register(() => button.remove())
+        const grid = view.addAction(MANDALART_ICON, t.openAsMandalart, () => void this.showAsMandalart(view.leaf))
+        this.register(() => {
+          button.remove()
+          grid.remove()
+        })
       })
     this.registerEvent(this.app.workspace.on('layout-change', addButtons))
     this.app.workspace.onLayoutReady(addButtons)
@@ -269,6 +274,19 @@ export default class GajiPlugin extends Plugin {
     // The leaf may have moved on while the file was being read.
     if (!(leaf.view instanceof MarkdownView) || leaf.view.file !== file) return
     await leaf.setViewState({ type, state: { file: file.path }, active: true })
+  }
+
+  /** Opens a note as a mandalart, marking it so it opens that way from then on. */
+  private async showAsMandalart(leaf: WorkspaceLeaf) {
+    const file = leaf.view instanceof MarkdownView ? leaf.view.file : null
+    if (!file) return
+    if (!isMandalart(await this.app.vault.read(file))) {
+      await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+        fm.mandalart = true
+      })
+    }
+    this.asMarkdown.delete(leaf)
+    await leaf.setViewState({ type: MANDALART, state: { file: file.path }, active: true })
   }
 
   private async createMandalart() {

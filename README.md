@@ -99,6 +99,9 @@ mandalart: true
 - The areas go around the centre clockwise from the top (↑ ↗ → ↘ ↓ ↙ ← ↖); each area's actions go around it the same way, in the block that sits where the area does.
 - Select a cell and type to replace it, `Space` or double-click to continue it, `Tab` to write the next cell clockwise. Arrow keys move across the whole grid; `Backspace` clears a cell.
 - `Cmd+L` makes a cell a to-do and ticks it; an area shows how many of its to-dos are done. `Cmd+J` comments, `Cmd+Shift+H` highlights, and right-click opens the cell menu.
+- Drag anywhere, or scroll with two fingers, to move around; pinch to zoom; `Cmd+0` fits the whole grid.
+- **Expand** (the button at the top right, the cell menu, or `Cmd+Shift+=`) opens one more ring: the 9×9 stays in the middle and each area gets its own 9×9 around it, where every action can have eight steps of its own. Up to four levels (81×81). The note simply gets one level deeper; once something is written there, the grid opens at that size by itself.
+- The **Open as mandalart** button at the top right of any note turns it into a mandalart (it adds `mandalart: true`). In a note with no `# Title` and a single top-level item, that item is the goal.
 - Empty cells write nothing to the note until you fill them. Items past the eighth stay in the note but are not shown.
 
 ## File format

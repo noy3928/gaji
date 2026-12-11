@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { dropEmptyComments, openComment, splitTail, toggleHighlight } from '../src/core/annotate'
 import { parseInline, type Inline } from '../src/core/inline'
-import { cellAt, ensureNode, isMandalart, mandalartTemplate, progress, trimEmpty } from '../src/core/mandalart'
+import { depthOf, ensureNode, isHub, isMandalart, mandalartTemplate, pathAt, progress, trimEmpty } from '../src/core/mandalart'
 import { findRefs, resolveRef, toggleRef } from '../src/core/refs'
 import { isMindmap } from '../src/obsidian/document'
 import { layout, planRootDrop, splitIndex } from '../src/core/layout'
@@ -534,31 +534,45 @@ describe('comments and highlights', () => {
 })
 
 describe('mandalart', () => {
+  const show = (p: number[]) => (p.length ? p.join('.') : 'G')
+
   it('lays the outline out clockwise from the top', () => {
     // centre block: ↖ ↑ ↗ / ← ● → / ↙ ↓ ↘  →  slots 7 0 1 / 6 goal 2 / 5 4 3
-    const centre = [3, 4, 5].flatMap((r) => [3, 4, 5].map((c) => cellAt(r, c)))
-    expect(centre.map((c) => (c.kind === 'goal' ? 'G' : c.kind === 'area' ? c.area : 'x'))).toEqual([7, 0, 1, 6, 'G', 2, 5, 4, 3])
-    // the block above the centre belongs to area 0, its middle cell is that area
-    expect(cellAt(1, 4)).toEqual({ kind: 'area', area: 0 })
-    expect(cellAt(0, 4)).toEqual({ kind: 'action', area: 0, action: 0 })
-    expect(cellAt(0, 5)).toEqual({ kind: 'action', area: 0, action: 1 })
-    // the top-left block is area 7
-    expect(cellAt(0, 0)).toEqual({ kind: 'action', area: 7, action: 7 })
+    const centre = [3, 4, 5].flatMap((r) => [3, 4, 5].map((c) => show(pathAt(r, c, 2))))
+    expect(centre).toEqual(['7', '0', '1', '6', 'G', '2', '5', '4', '3'])
+    // the block above the centre belongs to area 0; its middle cell is that area
+    expect(pathAt(1, 4, 2)).toEqual([0])
+    expect(pathAt(0, 4, 2)).toEqual([0, 0])
+    expect(pathAt(0, 5, 2)).toEqual([0, 1])
+    expect(pathAt(0, 0, 2)).toEqual([7, 7])
+    expect(isHub(1, 4)).toBe(true)
+    expect(isHub(0, 4)).toBe(false)
+  })
+
+  it('keeps the 9×9 in the middle when expanded, and adds each area as its own 9×9 around it', () => {
+    // level 3 is 27×27; its middle 9×9 is exactly level 2
+    for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) expect(pathAt(r + 9, c + 9, 3)).toEqual(pathAt(r, c, 2))
+    // the 9×9 above the middle is area 0's own mandalart
+    expect(pathAt(4, 13, 3)).toEqual([0])
+    expect(pathAt(1, 13, 3)).toEqual([0, 0])
+    expect(pathAt(0, 13, 3)).toEqual([0, 0, 0])
   })
 
   it('creates empty slots up to a cell and trims them again', () => {
     const root = parseMarkdown(mandalartTemplate('목표'))
-    ensureNode(root, { kind: 'action', area: 2, action: 3 }).text = '달리기'
+    ensureNode(root, [2, 3]).text = '달리기'
     expect(root.children).toHaveLength(3)
     expect(root.children[2].children).toHaveLength(4)
     const out = toMarkdown(root)
     expect(out).toBe('---\nmandalart: true\n---\n\n# 목표\n\n- \n- \n- \n\t- \n\t- \n\t- \n\t- 달리기\n')
+    expect(depthOf(root)).toBe(2)
     root.children[2].children[3].text = ''
     trimEmpty(root)
     expect(toMarkdown(root)).toBe('---\nmandalart: true\n---\n\n# 목표\n')
+    expect(depthOf(root)).toBe(0)
   })
 
-  it('counts done to-dos per area', () => {
+  it('counts done to-dos and recognises mandalart notes', () => {
     const root = parseMarkdown('---\nmandalart: true\n---\n\n# G\n\n- 운동\n\t- [x] a\n\t- [ ] b\n\t- c\n')
     expect(progress(root.children[0])).toEqual({ done: 1, total: 2 })
     expect(isMandalart('---\nmandalart: true\n---\n# G\n')).toBe(true)

@@ -3,45 +3,38 @@
  * tone alone, colour is one small dot per area, selection inverts to ink.
  */
 
-.gm {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  --gm-size: 600px;
-  --gm-font: 12px;
+.gm.panning,
+.gm.panning .gm-cell {
+  cursor: grabbing;
 }
 
-.gm-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  grid-template-rows: repeat(3, 1fr);
-  gap: calc(var(--gm-size) * 0.012 + 6px);
-  width: var(--gm-size);
-  height: var(--gm-size);
-}
-
-.gm-block {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  grid-template-rows: repeat(3, 1fr);
-  gap: 3px;
-  min-width: 0;
-  min-height: 0;
+/* The grid lives on a canvas that pans and zooms; cells sit at fixed places on it. */
+.gm-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
 }
 
 .gm-cell {
-  position: relative;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 116px;
+  height: 116px;
+  transform: translate(var(--gm-x), var(--gm-y));
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 0;
-  min-height: 0;
   box-sizing: border-box;
-  padding: 8% 9%;
+  padding: 10px 11px;
   border-radius: 8px;
   background: var(--gj-fill-1);
   color: var(--gj-ink);
-  font-size: var(--gm-font);
+  font-size: 13px;
   line-height: 1.3;
   text-align: center;
   overflow: hidden;
@@ -72,6 +65,10 @@
   background: var(--gj-fill-3);
 }
 
+.gm-cell.area.empty:not(.selected)::before {
+  opacity: 0.55;
+}
+
 .gm-cell.area::before {
   content: '';
   position: absolute;
@@ -83,10 +80,26 @@
   background: var(--gm-hue);
 }
 
+/* A node at the centre of its own block (an action, once the grid is expanded). */
+.gm-cell.hub {
+  background: var(--gj-fill-2);
+  font-weight: 600;
+}
+
+.gm-cell.hub:hover {
+  background: var(--gj-fill-3);
+}
+
+/* Until it has a name, a block's centre is as quiet as the empty cells around it. */
+.gm-cell.area.empty:not(.selected),
+.gm-cell.hub.empty:not(.selected) {
+  background: color-mix(in srgb, var(--gj-ink) 4%, transparent);
+}
+
 /* The goal: the darkest tone and the largest type, as the root of the mind map. */
 .gm-cell.goal {
   background: var(--gj-fill-3);
-  font-size: calc(var(--gm-font) * 1.2);
+  font-size: 15.5px;
   font-weight: 700;
   letter-spacing: -0.015em;
 }
@@ -98,7 +111,8 @@
 }
 
 /* An outer block waits in the background until its area has a name. */
-.gm-cell.action.idle {
+.gm-cell.action.idle,
+.gm-cell.hub.idle {
   opacity: 0.45;
 }
 

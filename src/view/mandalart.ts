@@ -3,9 +3,10 @@ import './mandalart.css'
 import { dropEmptyComments, openComment, toggleHighlight } from '../core/annotate'
 import { hasInline, parseInline, type Inline } from '../core/inline'
 import { parseLinks, type Link } from '../core/links'
-import { CLOCKWISE, cellAt, ensureNode, nodeAt, progress, trimEmpty, type Cell } from '../core/mandalart'
+import { CLOCKWISE, MAX_LEVEL, depthOf, ensureNode, isHub, nodeAt, pathAt, progress, trimEmpty, type Path } from '../core/mandalart'
 import { parseMarkdown, toMarkdown } from '../core/markdown'
 import { splitTask, type MNode } from '../core/model'
+import { project, Spring } from '../core/spring'
 import type { MenuItem } from './mindmap'
 
 export interface MandalartStrings {
@@ -18,6 +19,8 @@ export interface MandalartStrings {
   menuUnhighlight: string
   menuTask: string
   menuClear: string
+  menuExpand: string
+  menuShrink: string
 }
 
 const DEFAULT_STRINGS: MandalartStrings = {
@@ -30,6 +33,8 @@ const DEFAULT_STRINGS: MandalartStrings = {
   menuUnhighlight: '하이라이트 지우기',
   menuTask: '할 일로 바꾸기',
   menuClear: '비우기',
+  menuExpand: '한 단계 더 펼치기',
+  menuShrink: '한 단계 접기',
 }
 
 export interface MandalartOptions {
@@ -47,12 +52,23 @@ export interface MandalartOptions {
 const AREA_HUES = [28, 75, 140, 190, 225, 262, 305, 350]
 const areaColor = (area: number) => `oklch(0.68 0.13 ${AREA_HUES[area % AREA_HUES.length]})`
 const oneLine = (s: string | null) => (s ?? '').replace(/\s*\n\s*/g, ' ').trim()
-const SHORTCUT_KEYS: Record<string, string> = { KeyZ: 'z', KeyL: 'l', KeyJ: 'j', KeyH: 'h', Enter: 'enter', NumpadEnter: 'enter' }
+const SHORTCUT_KEYS: Record<string, string> = {
+  KeyZ: 'z', KeyL: 'l', KeyJ: 'j', KeyH: 'h', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
+}
+
+/** Cell size and the gaps that grow at each block boundary, so blocks read without lines. */
+const CELL = 116
+const GAP = 4
+const BLOCK_GAPS = [12, 30, 56] // extra space every 3, 9 and 27 cells
+const MIN_SCALE = 0.08
+const MAX_SCALE = 2.5
+
+const offset = (i: number) => i * (CELL + GAP) + BLOCK_GAPS.reduce((sum, g, k) => sum + g * Math.floor(i / 3 ** (k + 1)), 0)
 
 interface CellView {
   row: number
   col: number
-  cell: Cell
+  path: Path
   el: HTMLDivElement
   label: HTMLSpanElement
   check: HTMLSpanElement
@@ -60,17 +76,28 @@ interface CellView {
 }
 
 /**
- * The mandalart grid. Like the mind map, it reads and writes the whole note, keeps
- * everything it does not show, and edits in place: select a cell and type to
- * replace it, or press Space / double-click to continue it.
+ * The mandalart grid on a canvas you can drag, scroll and pinch, like the mind map.
+ * It reads and writes the whole note, keeps everything it does not show, and edits
+ * in place: select a cell and type to replace it, or press Space / double-click to
+ * continue it. "Expand" adds a ring of grids outside without moving anything.
  */
 export class MandalartView {
   readonly el: HTMLDivElement
-  private grid: HTMLDivElement
+  private world: HTMLDivElement
   private doc: Document
+  private win: Window
   private strings: MandalartStrings
   private root: MNode = parseMarkdown('# \n')
+  /**
+   * Set when the note has no `# Title` and a single top-level item: that item is the
+   * goal (as in "- New year's goals" with everything under it), not the file name.
+   */
+  private wrapped = false
   private cells: CellView[] = []
+  private level = 2
+  /** Levels opened by hand beyond what the note's content needs. */
+  private extraLevels = 0
+  private size = 9
   private row = 4
   private col = 4
   private mode: 'armed' | 'editing' = 'armed'
@@ -79,30 +106,49 @@ export class MandalartView {
   private redoStack: string[] = []
   private lastPress: { row: number; col: number; t: number } | null = null
   private resizeObserver: ResizeObserver
+  private width = 0
+  private height = 0
+  private fitted = false
+
+  private vx = new Spring(0)
+  private vy = new Spring(0)
+  private vs = new Spring(1, 0.0005)
+  private viewResponse = 0.45
+  private raf = 0
+  private lastFrame = 0
+  private pan: { pointerId: number; x0: number; y0: number; vx0: number; vy0: number; moved: boolean; trail: { t: number; x: number; y: number }[] } | null = null
+  private reduced: MediaQueryList
 
   constructor(
     container: HTMLElement,
     private opts: MandalartOptions = {},
   ) {
     this.doc = container.ownerDocument
+    this.win = this.doc.defaultView ?? window
+    this.reduced = this.win.matchMedia('(prefers-reduced-motion: reduce)')
     this.strings = { ...DEFAULT_STRINGS, ...opts.strings }
     this.el = this.make('div')
     this.el.className = 'gj gm'
     this.el.tabIndex = -1
-    this.grid = this.make('div')
-    this.grid.className = 'gm-grid'
-    this.el.append(this.grid)
+    this.world = this.make('div')
+    this.world.className = 'gm-world'
+    this.el.append(this.world)
     container.append(this.el)
-    this.build()
 
     this.el.addEventListener('pointerdown', this.onPointerDown)
+    this.el.addEventListener('pointermove', this.onPointerMove)
+    this.el.addEventListener('pointerup', this.onPointerUp)
+    this.el.addEventListener('pointercancel', this.onPointerUp)
+    this.el.addEventListener('wheel', this.onWheel, { passive: false })
     this.el.addEventListener('keydown', this.onKeyDown)
     this.el.addEventListener('beforeinput', this.onBeforeInput)
     this.el.addEventListener('compositionstart', this.onCompositionStart)
     this.el.addEventListener('focusout', this.onFocusOut)
     this.el.addEventListener('contextmenu', this.onContextMenu)
-    this.resizeObserver = new ResizeObserver(() => this.resize())
+    this.resizeObserver = new ResizeObserver(() => this.onResize())
     this.resizeObserver.observe(this.el)
+    this.width = this.el.clientWidth
+    this.height = this.el.clientHeight
 
     this.setMarkdown(opts.markdown ?? '# \n', opts.fallbackTitle)
   }
@@ -112,10 +158,11 @@ export class MandalartView {
   setMarkdown(markdown: string, fallbackTitle = this.opts.fallbackTitle) {
     this.mode = 'armed'
     this.root = parseMarkdown(markdown, fallbackTitle)
+    this.wrapped = !this.root.doc?.titled && this.root.children.length === 1 && this.root.children[0].heading === undefined
     this.undoStack = []
     this.redoStack = []
-    this.render()
-    this.select(this.row, this.col)
+    this.relevel([])
+    this.fit(false)
   }
 
   getMarkdown() {
@@ -123,7 +170,46 @@ export class MandalartView {
   }
 
   focus() {
-    this.select(this.row, this.col)
+    this.arm()
+  }
+
+  /** Opens one more ring of grids outside, so the next level can be written. */
+  expand() {
+    if (!this.canExpand()) return
+    this.commitEdit()
+    this.extraLevels++
+    this.relevel(this.currentPath(), true)
+  }
+
+  /** Closes the outer ring opened by hand. */
+  shrink() {
+    if (!this.canShrink()) return
+    this.commitEdit()
+    this.extraLevels--
+    this.relevel(this.currentPath(), true)
+  }
+
+  canExpand() {
+    return this.level < MAX_LEVEL
+  }
+
+  canShrink() {
+    return this.extraLevels > 0
+  }
+
+  fit(animated = true) {
+    if (!this.width || !this.height) return
+    const span = offset(this.size - 1) + CELL
+    const s = Math.max(MIN_SCALE, Math.min(1, (this.width - 96) / span, (this.height - 96) / span))
+    this.moveView(this.width / 2 - (span / 2) * s, this.height / 2 - (span / 2) * s, s, animated)
+  }
+
+  zoomBy(factor: number) {
+    const s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.vs.target * factor))
+    const k = s / this.vs.target
+    const cx = this.width / 2
+    const cy = this.height / 2
+    this.moveView(cx - (cx - this.vx.target) * k, cy - (cy - this.vy.target) * k, s, true)
   }
 
   undo() {
@@ -143,8 +229,14 @@ export class MandalartView {
   }
 
   destroy() {
+    this.win.cancelAnimationFrame(this.raf)
     this.resizeObserver.disconnect()
     this.el.remove()
+  }
+
+  /** The node in the centre of the grid. */
+  private get goal(): MNode {
+    return this.wrapped ? (this.root.children[0] ?? this.root) : this.root
   }
 
   // ───────────────────────── building and drawing ─────────────────────────
@@ -153,63 +245,82 @@ export class MandalartView {
     return this.doc.createElement(tag)
   }
 
-  private build() {
-    const blocks: HTMLDivElement[] = []
-    for (let b = 0; b < 9; b++) {
-      const block = this.make('div')
-      block.className = 'gm-block'
-      blocks.push(block)
-      this.grid.append(block)
+  /**
+   * Picks the level the note needs (plus any opened by hand), rebuilds the grid if it
+   * changed, and selects `keep` — at the centre of its own block when it has one.
+   */
+  private relevel(keep: Path, reveal = false) {
+    const level = Math.min(MAX_LEVEL, Math.max(2, depthOf(this.goal)) + this.extraLevels)
+    if (level !== this.level || !this.cells.length) {
+      this.level = level
+      this.size = 3 ** level
+      this.build()
     }
-    for (let row = 0; row < 9; row++) {
-      for (let col = 0; col < 9; col++) {
+    const key = keep.join('.')
+    const matches = this.cells.filter((v) => v.path.join('.') === key)
+    const centre = Math.floor(this.size / 2)
+    const target = matches.find((v) => isHub(v.row, v.col)) ?? matches[0] ?? this.view(centre, centre)
+    this.row = target.row
+    this.col = target.col
+    this.render()
+    this.arm()
+    if (reveal) this.reveal()
+  }
+
+  private build() {
+    this.world.replaceChildren()
+    this.cells = []
+    for (let row = 0; row < this.size; row++) {
+      for (let col = 0; col < this.size; col++) {
+        const path = pathAt(row, col, this.level)
         const el = this.make('div')
-        const cell = cellAt(row, col)
-        el.className = `gm-cell ${cell.kind}`
+        const kind = path.length === 0 ? 'goal' : path.length === 1 ? 'area' : isHub(row, col) ? 'hub' : 'action'
+        el.className = `gm-cell ${kind}`
         el.dataset.row = String(row)
         el.dataset.col = String(col)
+        el.style.setProperty('--gm-x', `${offset(col)}px`)
+        el.style.setProperty('--gm-y', `${offset(row)}px`)
+        if (path.length) el.style.setProperty('--gm-hue', areaColor(path[0]))
         const check = this.make('span')
         check.className = 'gm-check'
         const label = this.make('span')
         label.className = 'gm-label'
         label.spellcheck = false
-        label.dataset.placeholder = cell.kind === 'goal' ? this.strings.goal : cell.kind === 'area' ? this.strings.area : this.strings.action
+        label.dataset.placeholder = path.length === 0 ? this.strings.goal : path.length === 1 ? this.strings.area : this.strings.action
         const meta = this.make('span')
         meta.className = 'gm-meta'
         el.append(check, label, meta)
-        if (cell.kind !== 'goal') el.style.setProperty('--gm-hue', areaColor(cell.area))
-        blocks[Math.floor(row / 3) * 3 + Math.floor(col / 3)].append(el)
-        this.cells.push({ row, col, cell, el, label, check, meta })
+        this.world.append(el)
+        this.cells.push({ row, col, path, el, label, check, meta })
       }
     }
   }
 
   private view(row: number, col: number) {
-    return this.cells[row * 9 + col]
+    return this.cells[row * this.size + col]
   }
 
-  private resize() {
-    const side = Math.max(240, Math.min(this.el.clientWidth, this.el.clientHeight) - 48)
-    this.el.style.setProperty('--gm-size', `${side}px`)
-    this.el.style.setProperty('--gm-font', `${Math.max(9, Math.min(14, (side / 9) * 0.125))}px`)
+  private currentPath() {
+    return this.view(this.row, this.col).path
   }
 
   /** Draws every cell from the tree, except the one being edited. */
   private render() {
     const editing = this.mode === 'editing' ? this.view(this.row, this.col) : null
     for (const v of this.cells) {
-      const node = nodeAt(this.root, v.cell)
+      const node = nodeAt(this.goal, v.path)
       const text = node?.text ?? ''
       const selected = v.row === this.row && v.col === this.col
       v.el.classList.toggle('empty', !text.trim())
       v.el.classList.toggle('selected', selected)
-      const task = node && v.cell.kind !== 'goal' ? node.task : undefined
+      const task = node && v.path.length ? node.task : undefined
       v.el.dataset.task = task === undefined ? '' : task === ' ' ? 'todo' : 'done'
-      // An outer block whose area is still empty stays in the background.
-      if (v.cell.kind !== 'goal') v.el.classList.toggle('idle', !nodeAt(this.root, { kind: 'area', area: v.cell.area })?.text.trim())
+      // A block waits in the background until the node it is about has a name.
+      const parent = v.path.length > 1 ? nodeAt(this.goal, v.path.slice(0, -1)) : null
+      v.el.classList.toggle('idle', v.path.length > 1 && !isHub(v.row, v.col) && !parent?.text.trim())
       if (v !== editing) this.drawLabel(v, node, selected)
-      const isOuterArea = v.cell.kind === 'area' && !(v.row >= 3 && v.row < 6 && v.col >= 3 && v.col < 6)
-      const p = isOuterArea && v.cell.kind === 'area' ? progress(nodeAt(this.root, v.cell)) : null
+      // Progress sits under a node where its own block is about it.
+      const p = v.path.length > 0 && isHub(v.row, v.col) ? progress(node) : null
       v.meta.textContent = p && p.total ? `${p.done}/${p.total}` : ''
     }
   }
@@ -262,16 +373,122 @@ export class MandalartView {
     }
   }
 
+  // ───────────────────────── view: pan and zoom ─────────────────────────
+
+  private get animated() {
+    return !this.reduced.matches
+  }
+
+  private moveView(x: number, y: number, s: number, animated: boolean) {
+    if (animated && this.animated) {
+      this.viewResponse = 0.45
+      this.vx.target = x
+      this.vy.target = y
+      this.vs.target = s
+    } else {
+      this.vx.set(x)
+      this.vy.set(y)
+      this.vs.set(s)
+    }
+    this.kick()
+  }
+
+  private grabView() {
+    this.vx.set(this.vx.value)
+    this.vy.set(this.vy.value)
+    this.vs.set(this.vs.value)
+  }
+
+  private kick() {
+    if (this.raf) return
+    this.lastFrame = performance.now()
+    this.raf = this.win.requestAnimationFrame(this.frame)
+  }
+
+  private frame = (now: number) => {
+    const dt = Math.min(0.032, Math.max(0.001, (now - this.lastFrame) / 1000))
+    this.lastFrame = now
+    const a = this.vx.step(dt, this.viewResponse, 1)
+    const b = this.vy.step(dt, this.viewResponse, 1)
+    const c = this.vs.step(dt, this.viewResponse, 1)
+    this.world.style.transform = `translate(${this.vx.value}px, ${this.vy.value}px) scale(${this.vs.value})`
+    this.raf = a || b || c ? this.win.requestAnimationFrame(this.frame) : 0
+  }
+
+  private zoomAt(clientX: number, clientY: number, scale: number) {
+    const box = this.el.getBoundingClientRect()
+    const px = clientX - box.left
+    const py = clientY - box.top
+    const s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale))
+    const k = s / this.vs.value
+    this.vx.set(px - (px - this.vx.value) * k)
+    this.vy.set(py - (py - this.vy.value) * k)
+    this.vs.set(s)
+    this.kick()
+  }
+
+  /** Pans just enough to bring the selected cell into view. */
+  private reveal() {
+    const s = this.vs.target
+    const margin = 48
+    const l = this.vx.target + offset(this.col) * s
+    const t = this.vy.target + offset(this.row) * s
+    const r = l + CELL * s
+    const b = t + CELL * s
+    let dx = 0
+    let dy = 0
+    if (l < margin) dx = margin - l
+    else if (r > this.width - margin) dx = this.width - margin - r
+    if (t < margin) dy = margin - t
+    else if (b > this.height - margin) dy = this.height - margin - b
+    if (dx || dy) this.moveView(this.vx.target + dx, this.vy.target + dy, s, true)
+  }
+
+  private onResize() {
+    const w = this.el.clientWidth
+    const h = this.el.clientHeight
+    if (!w || !h) return
+    if (!this.fitted) {
+      this.width = w
+      this.height = h
+      this.fitted = true
+      this.fit(false)
+      return
+    }
+    // Keep the grid anchored to the middle of the pane.
+    const dx = (w - this.width) / 2
+    const dy = (h - this.height) / 2
+    this.width = w
+    this.height = h
+    this.vx.value += dx
+    this.vx.target += dx
+    this.vy.value += dy
+    this.vy.target += dy
+    this.kick()
+  }
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault()
+    this.grabView()
+    if (e.ctrlKey || e.metaKey) {
+      this.zoomAt(e.clientX, e.clientY, this.vs.value * Math.exp(-e.deltaY * 0.01))
+    } else {
+      this.vx.set(this.vx.value - e.deltaX)
+      this.vy.set(this.vy.value - e.deltaY)
+      this.kick()
+    }
+  }
+
   // ───────────────────────── selection and editing ─────────────────────────
 
-  private select(row: number, col: number) {
+  private select(row: number, col: number, reveal = true) {
     this.commitEdit()
-    const prev = this.view(this.row, this.col)
-    prev.label.removeAttribute('contenteditable')
-    this.row = Math.max(0, Math.min(8, row))
-    this.col = Math.max(0, Math.min(8, col))
+    this.view(this.row, this.col).label.removeAttribute('contenteditable')
+    this.row = Math.max(0, Math.min(this.size - 1, row))
+    this.col = Math.max(0, Math.min(this.size - 1, col))
     this.render()
     this.arm()
+    if (reveal) this.reveal()
   }
 
   /** The selected cell holds focus with its text selected: typing replaces it, arrows still move. */
@@ -295,7 +512,7 @@ export class MandalartView {
   private beginEdit(caret: 'keep' | 'end') {
     if (this.mode === 'editing') return
     const v = this.view(this.row, this.col)
-    this.editOriginal = nodeAt(this.root, v.cell)?.text ?? ''
+    this.editOriginal = nodeAt(this.goal, v.path)?.text ?? ''
     this.mode = 'editing'
     v.el.classList.add('editing')
     if (this.doc.activeElement !== v.label) v.label.focus({ preventScroll: true })
@@ -309,16 +526,16 @@ export class MandalartView {
     const v = this.view(this.row, this.col)
     v.el.classList.remove('editing')
     let text = dropEmptyComments(oneLine(v.label.textContent))
-    const typed = v.cell.kind === 'goal' ? null : splitTask(text)
+    const typed = v.path.length ? splitTask(text) : null
     if (typed?.task !== undefined) text = typed.text
-    const existing = nodeAt(this.root, v.cell)
+    const existing = nodeAt(this.goal, v.path)
     if (text === this.editOriginal && (typed?.task === undefined || existing?.task === typed.task)) {
       this.render()
       return
     }
     if (!existing && !text) return this.render()
     this.change(() => {
-      const node = ensureNode(this.root, v.cell)
+      const node = ensureNode(this.goal, v.path)
       node.text = text
       if (typed?.task !== undefined) node.task = typed.task
     })
@@ -344,36 +561,36 @@ export class MandalartView {
   // ───────────────────────── changes ─────────────────────────
 
   private change(fn: () => void) {
-    this.undoStack.push(JSON.stringify({ root: this.root, row: this.row, col: this.col }))
+    const here = this.currentPath()
+    this.undoStack.push(JSON.stringify({ root: this.root, path: here, extra: this.extraLevels }))
     if (this.undoStack.length > 200) this.undoStack.shift()
     this.redoStack = []
     fn()
-    trimEmpty(this.root)
-    this.render()
-    this.arm()
+    trimEmpty(this.goal)
+    // Once something is written in a ring opened by hand, the note itself needs that level.
+    const needed = Math.max(2, depthOf(this.goal))
+    this.extraLevels = Math.max(0, Math.min(this.extraLevels, this.level - needed))
+    this.relevel(here)
     this.opts.onChange?.(this.getMarkdown())
   }
 
   private travel(from: string[], to: string[]) {
     const snap = from.pop()
     if (!snap) return
-    to.push(JSON.stringify({ root: this.root, row: this.row, col: this.col }))
-    const state = JSON.parse(snap) as { root: MNode; row: number; col: number }
+    to.push(JSON.stringify({ root: this.root, path: this.currentPath(), extra: this.extraLevels }))
+    const state = JSON.parse(snap) as { root: MNode; path: Path; extra: number }
     this.root = state.root
-    this.row = state.row
-    this.col = state.col
-    this.render()
-    this.arm()
+    this.extraLevels = state.extra
+    this.relevel(state.path, true)
     this.opts.onChange?.(this.getMarkdown())
   }
 
   private selectedNode() {
-    return nodeAt(this.root, this.view(this.row, this.col).cell)
+    return nodeAt(this.goal, this.currentPath())
   }
 
   private toggleTask() {
-    const v = this.view(this.row, this.col)
-    if (v.cell.kind === 'goal') return
+    if (!this.currentPath().length) return
     const node = this.selectedNode()
     if (!node?.text.trim()) return
     this.change(() => {
@@ -429,39 +646,94 @@ export class MandalartView {
 
   // ───────────────────────── input ─────────────────────────
 
+  private cellFrom(target: EventTarget | null) {
+    const el = (target as HTMLElement | null)?.closest<HTMLElement>('.gm-cell')
+    return el ? { row: Number(el.dataset.row), col: Number(el.dataset.col) } : null
+  }
+
   private onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return
     const target = e.target as HTMLElement
-    const el = target.closest<HTMLElement>('.gm-cell')
-    if (!el || e.button !== 0) return
-    const row = Number(el.dataset.row)
-    const col = Number(el.dataset.col)
-    const here = row === this.row && col === this.col
+    const at = this.cellFrom(target)
+    const here = !!at && at.row === this.row && at.col === this.col
     if (this.mode === 'editing' && here) return // let the caret follow the click
     e.preventDefault()
-    if (target.closest('.gm-check')) {
-      this.select(row, col)
-      this.toggleTask()
-      return
+    if (at) {
+      if (target.closest('.gm-check')) {
+        this.select(at.row, at.col, false)
+        this.toggleTask()
+        return
+      }
+      const link = !here ? target.closest<HTMLElement>('.gj-link') : null
+      if (link) {
+        this.opts.onOpenLink?.({ kind: link.dataset.kind, target: link.dataset.target } as Link)
+        return
+      }
+      const prev = this.lastPress
+      this.lastPress = { row: at.row, col: at.col, t: e.timeStamp }
+      this.select(at.row, at.col, false)
+      if (prev && prev.row === at.row && prev.col === at.col && e.timeStamp - prev.t < 450) {
+        this.lastPress = null
+        this.beginEdit('end')
+        return
+      }
+    } else {
+      this.commitEdit()
     }
-    const link = !here ? target.closest<HTMLElement>('.gj-link') : null
-    if (link) {
-      this.opts.onOpenLink?.({ kind: link.dataset.kind, target: link.dataset.target } as Link)
-      return
+    // Anywhere, a drag moves the canvas; a click on a cell has already selected it.
+    this.grabView()
+    this.pan = { pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, vx0: this.vx.value, vy0: this.vy.value, moved: false, trail: [] }
+    this.el.setPointerCapture(e.pointerId)
+  }
+
+  private onPointerMove = (e: PointerEvent) => {
+    const p = this.pan
+    if (!p || p.pointerId !== e.pointerId) return
+    const dx = e.clientX - p.x0
+    const dy = e.clientY - p.y0
+    if (!p.moved && Math.hypot(dx, dy) < 4) return
+    p.moved = true
+    this.el.classList.add('panning')
+    p.trail.push({ t: e.timeStamp, x: e.clientX, y: e.clientY })
+    if (p.trail.length > 8) p.trail.shift()
+    this.vx.set(p.vx0 + dx)
+    this.vy.set(p.vy0 + dy)
+    this.kick()
+  }
+
+  private onPointerUp = (e: PointerEvent) => {
+    const p = this.pan
+    if (!p || p.pointerId !== e.pointerId) return
+    this.pan = null
+    if (this.el.hasPointerCapture(e.pointerId)) this.el.releasePointerCapture(e.pointerId)
+    this.el.classList.remove('panning')
+    if (p.moved && this.animated) {
+      // Throw the canvas: land where the flick was heading, at the hand's speed.
+      const recent = p.trail.filter((q) => e.timeStamp - q.t < 100)
+      if (recent.length > 1) {
+        const a = recent[0]
+        const b = recent[recent.length - 1]
+        const dt = (b.t - a.t) / 1000
+        const vx = dt > 0 ? (b.x - a.x) / dt : 0
+        const vy = dt > 0 ? (b.y - a.y) / dt : 0
+        if (Math.hypot(vx, vy) > 120) {
+          this.viewResponse = 0.6
+          this.vx.target = this.vx.value + project(vx)
+          this.vy.target = this.vy.value + project(vy)
+          this.vx.velocity = vx
+          this.vy.velocity = vy
+          this.kick()
+        }
+      }
     }
-    const prev = this.lastPress
-    this.lastPress = { row, col, t: e.timeStamp }
-    this.select(row, col)
-    if (prev && prev.row === row && prev.col === col && e.timeStamp - prev.t < 450) {
-      this.lastPress = null
-      this.beginEdit('end')
-    }
+    this.arm()
   }
 
   private onContextMenu = (e: MouseEvent) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('.gm-cell')
-    if (!el || !this.opts.onNodeMenu) return
+    const at = this.cellFrom(e.target)
+    if (!at || !this.opts.onNodeMenu) return
     e.preventDefault()
-    this.select(Number(el.dataset.row), Number(el.dataset.col))
+    this.select(at.row, at.col, false)
     const node = this.selectedNode()
     const t = this.strings
     const items: MenuItem[] = []
@@ -470,9 +742,11 @@ export class MandalartView {
       items.push({ title: hasComment ? t.menuEditComment : t.menuComment, icon: 'message-square', keys: '⌘J', run: () => this.writeComment() })
       const lit = toggleHighlight(node.text).length < node.text.length
       items.push({ title: lit ? t.menuUnhighlight : t.menuHighlight, icon: 'highlighter', keys: '⇧⌘H', run: () => this.toggleHighlight() })
-      if (node !== this.root && node.task === undefined) items.push({ title: t.menuTask, icon: 'square-check', keys: '⌘L', run: () => this.toggleTask() })
-      items.push({ title: t.menuClear, icon: 'eraser', keys: '⌫', danger: true, run: () => this.clear() })
+      if (node !== this.goal && node.task === undefined) items.push({ title: t.menuTask, icon: 'square-check', keys: '⌘L', run: () => this.toggleTask() })
     }
+    if (this.canExpand()) items.push({ title: t.menuExpand, icon: 'maximize-2', keys: '⇧⌘=', run: () => this.expand() })
+    if (this.canShrink()) items.push({ title: t.menuShrink, icon: 'minimize-2', keys: '⇧⌘-', run: () => this.shrink() })
+    if (node?.text.trim()) items.push({ title: t.menuClear, icon: 'eraser', keys: '⌫', danger: true, run: () => this.clear() })
     if (items.length) this.opts.onNodeMenu(items, e)
   }
 
@@ -505,6 +779,9 @@ export class MandalartView {
         l: () => this.toggleTask(),
         j: () => this.writeComment(),
         h: () => e.shiftKey && this.toggleHighlight(),
+        '0': () => this.fit(),
+        '=': () => (e.shiftKey ? this.expand() : this.zoomBy(1.25)),
+        '-': () => (e.shiftKey ? this.shrink() : this.zoomBy(0.8)),
         enter: () => {
           const link = parseLinks(this.selectedNode()?.text ?? '').find((s) => s.link)?.link
           if (link) this.opts.onOpenLink?.(link)
