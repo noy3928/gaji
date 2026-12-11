@@ -3,7 +3,7 @@ import './mandalart.css'
 import { dropEmptyComments, openComment, toggleHighlight } from '../core/annotate'
 import { hasInline, parseInline, type Inline } from '../core/inline'
 import { parseLinks, type Link } from '../core/links'
-import { CLOCKWISE, MAX_LEVEL, depthOf, ensureNode, isHub, nodeAt, pathAt, progress, trimEmpty, type Path } from '../core/mandalart'
+import { CLOCKWISE, MAX_LEVEL, autoLevel, ensureNode, isHub, nodeAt, pathAt, progress, trimEmpty, type Path } from '../core/mandalart'
 import { parseMarkdown, toMarkdown } from '../core/markdown'
 import { splitTask, type MNode } from '../core/model'
 import { project, Spring } from '../core/spring'
@@ -250,7 +250,7 @@ export class MandalartView {
    * changed, and selects `keep` — at the centre of its own block when it has one.
    */
   private relevel(keep: Path, reveal = false) {
-    const level = Math.min(MAX_LEVEL, Math.max(2, depthOf(this.goal)) + this.extraLevels)
+    const level = Math.min(MAX_LEVEL, autoLevel(this.goal) + this.extraLevels)
     if (level !== this.level || !this.cells.length) {
       this.level = level
       this.size = 3 ** level
@@ -589,7 +589,7 @@ export class MandalartView {
     fn()
     trimEmpty(this.goal)
     // Once something is written in a ring opened by hand, the note itself needs that level.
-    const needed = Math.max(2, depthOf(this.goal))
+    const needed = autoLevel(this.goal)
     this.extraLevels = Math.max(0, Math.min(this.extraLevels, this.level - needed))
     this.relevel(here)
     this.opts.onChange?.(this.getMarkdown())
