@@ -10,6 +10,11 @@ export interface MNode {
    * on the left. Unset means the layout balances the two sides by itself.
    */
   split?: number
+  /**
+   * Root only. How the note asks to be laid out (`gaji-layout:` in its properties):
+   * a top-down logic tree or a vertical stem. Unset means the mind map.
+   */
+  layout?: 'tree' | 'trunk'
   /** Set when the node is a Markdown heading (`## …`): its level. Unset for list items. */
   heading?: number
   /**

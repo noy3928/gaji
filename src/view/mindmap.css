@@ -518,6 +518,24 @@
   pointer-events: none;
 }
 
+/* ── logic tree: rows grow downward, so labels stay narrow and "+" sits under the node ── */
+
+.gj[data-layout='tree'] .gj-node:not([data-depth='0']) .gj-label {
+  max-width: 200px;
+}
+
+/* Just under the node, beside its stem, and above the bar the children hang from. */
+.gj[data-layout='tree'] .gj-add {
+  top: 100%;
+  left: calc(50% + 2px);
+  margin: 0;
+}
+
+.gj[data-layout='tree'] .gj-add::before {
+  top: 2px;
+  left: 4px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gj-node {
     transition: none;

@@ -29,6 +29,8 @@ const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ').trim()
 const HEADING = /^(#{1,6})\s+(.*?)\s*$/
 const ITEM = /^([ \t]*)([-*+])\s+(.*)$/
 const FENCE = /^\s*(```|~~~)/
+/** The note's layout property. Other values are left in the note untouched. */
+const LAYOUT = /^gaji-layout:\s*(map|tree|trunk)\s*$/
 
 export function parseMarkdown(markdown: string, fallbackTitle = ''): MNode {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
@@ -47,6 +49,8 @@ export function parseMarkdown(markdown: string, fallbackTitle = ''): MNode {
   const root = createNode('')
   const found = frontmatter?.map((l) => /^mindmap-split:\s*(\d+)\s*$/.exec(l)).find(Boolean)
   if (found) root.split = Number(found[1])
+  const layout = frontmatter?.map((l) => LAYOUT.exec(l)).find(Boolean)
+  if (layout && layout[1] !== 'map') root.layout = layout[1] as 'tree' | 'trunk'
 
   // Where the title is: the first `# ` line before any other heading or list item.
   let titleLine = -1
@@ -121,21 +125,30 @@ export function toMarkdown(root: MNode, options: WriteOptions = {}): string {
   const doc: DocInfo = root.doc ?? { frontmatter: null, lead: [], titled: true, readTitle: root.text, indent: '\t' }
   const out: string[] = []
 
-  // Properties: kept as written, apart from the two keys Gaji owns.
+  // Properties: kept as written, apart from the keys Gaji owns.
   let fm = doc.frontmatter ? [...doc.frontmatter] : null
   const needMarker = options.marker && !fm?.some((l) => /^mindmap:\s*true\s*$/.test(l))
-  if (needMarker || root.split !== undefined) fm ??= []
+  if (needMarker || root.split !== undefined || root.layout) fm ??= []
   if (fm) {
-    fm = fm.filter((l) => !/^mindmap-split:/.test(l))
+    fm = fm.filter((l) => !/^mindmap-split:/.test(l) && !LAYOUT.test(l))
     if (needMarker) fm = ['mindmap: true', ...fm.filter((l) => !/^mindmap:/.test(l))]
     if (root.split !== undefined) {
       const after = fm.findIndex((l) => /^mindmap:/.test(l))
       fm.splice(after + 1, 0, `mindmap-split: ${root.split}`)
     }
+    if (root.layout) {
+      const after = fm.reduce((at, l, i) => (/^mindmap(-split)?:/.test(l) ? i : at), -1)
+      fm.splice(after + 1, 0, `gaji-layout: ${root.layout}`)
+    }
+  }
+  // Properties that held only Gaji's own keys go away with the last of them,
+  // together with the blank line that followed.
+  const emptied = fm && !fm.length && !!doc.frontmatter?.length
+  if (fm && !emptied) {
     out.push('---', ...fm, '---')
     if (!doc.frontmatter) out.push('')
   }
-  out.push(...doc.lead)
+  out.push(...(emptied && doc.lead[0] === '' ? doc.lead.slice(1) : doc.lead))
 
   // A note without a title gets one only when the user renamed the centre.
   const title = oneLine(root.text)
