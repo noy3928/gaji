@@ -31,6 +31,9 @@ const en = {
   menuConnect: 'Connect to another node',
   menuTask: 'Turn into a task',
   menuDelete: 'Delete',
+  layoutMap: 'Lay out as mind map',
+  layoutTree: 'Lay out as logic tree',
+  layoutTrunk: 'Lay out as vertical stem',
 }
 
 const ko: typeof en = {
@@ -64,6 +67,9 @@ const ko: typeof en = {
   menuConnect: '다른 노드와 잇기',
   menuTask: '할 일로 바꾸기',
   menuDelete: '지우기',
+  layoutMap: '마인드맵으로 배치',
+  layoutTree: '로직트리로 배치',
+  layoutTrunk: '세로 줄기로 배치',
 }
 
 /** Interface text in Obsidian's language: Korean when Obsidian is set to Korean, English otherwise. */

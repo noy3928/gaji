@@ -4,7 +4,7 @@ import { parseInline, type Inline } from '../src/core/inline'
 import { depthOf, ensureNode, isHub, isMandalart, mandalartTemplate, pathAt, progress, trimEmpty } from '../src/core/mandalart'
 import { findRefs, resolveRef, toggleRef } from '../src/core/refs'
 import { isMindmap } from '../src/obsidian/document'
-import { layout, planRootDrop, splitIndex } from '../src/core/layout'
+import { layout, planRootDrop, splitIndex, layoutTree, layoutTrunk } from '../src/core/layout'
 import { parseLinks } from '../src/core/links'
 import { parseMarkdown, toMarkdown } from '../src/core/markdown'
 import { createNode, findNode, moveNode, removeNode, type MNode } from '../src/core/model'
@@ -577,5 +577,80 @@ describe('mandalart', () => {
     expect(progress(root.children[0])).toEqual({ done: 1, total: 2 })
     expect(isMandalart('---\nmandalart: true\n---\n# G\n')).toBe(true)
     expect(isMandalart('---\nmindmap: true\n---\n# G\n')).toBe(false)
+  })
+})
+
+describe('logic tree and stem layouts', () => {
+  const tree = () =>
+    createNode('r', [createNode('a', [createNode('a1'), createNode('a2')]), createNode('b', [createNode('b1')]), createNode('c')])
+  const size = (id: string) => ({ w: id.length * 10 + 60, h: 30 })
+  const overlaps = (m: Map<string, { x: number; y: number; w: number; h: number }>) => {
+    const boxes = [...m.values()]
+    return boxes.some((a, i) =>
+      boxes.slice(i + 1).some((b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2),
+    )
+  }
+
+  it('puts each level of the tree below its parent, without overlaps', () => {
+    const r = tree()
+    const m = layoutTree(r, size)
+    const a = r.children[0]
+    expect(m.get(a.id)!.y).toBeGreaterThan(m.get(r.id)!.y)
+    expect(m.get(a.children[0].id)!.y).toBeGreaterThan(m.get(a.id)!.y)
+    expect(m.get(r.children[0].id)!.x).toBeLessThan(m.get(r.children[1].id)!.x)
+    expect(overlaps(m)).toBe(false)
+  })
+
+  it('hangs the middle of three branches straight below the topic, even when widths differ', () => {
+    const r = createNode('r', [createNode('a', [createNode('x'), createNode('y')]), createNode('b', [createNode('z')]), createNode('c', [createNode('w'), createNode('v')])])
+    const m = layoutTree(r, (id) => ({ w: findNode(r, id)!.text === 'x' ? 220 : 100, h: 30 }))
+    expect(m.get(r.children[1].id)!.x).toBeCloseTo(m.get(r.id)!.x)
+    expect(overlaps(m)).toBe(false)
+  })
+
+  it('spaces each row evenly, however long the labels are', () => {
+    const r = createNode('r', [createNode('a', [createNode('short'), createNode('a much longer label')]), createNode('b', [createNode('x'), createNode('y')])])
+    const m = layoutTree(r, (id) => ({ w: findNode(r, id)!.text.length * 10 + 40, h: 30 }))
+    const xs = r.children.flatMap((c) => c.children).map((c) => m.get(c.id)!.x)
+    const gaps = xs.slice(1).map((x, i) => x - xs[i])
+    gaps.forEach((g) => expect(g).toBeCloseTo(gaps[0]))
+    expect(overlaps(m)).toBe(false)
+  })
+
+  it('stacks the stem top to bottom in outline order, indented by depth', () => {
+    const r = tree()
+    const m = layoutTrunk(r, size)
+    const order = [r, r.children[0], r.children[0].children[0], r.children[0].children[1], r.children[1], r.children[1].children[0], r.children[2]]
+    const ys = order.map((n) => m.get(n.id)!.y)
+    expect([...ys].sort((p, q) => p - q)).toEqual(ys)
+    const left = (n: MNode) => m.get(n.id)!.x - m.get(n.id)!.w / 2
+    expect(left(r.children[0].children[0])).toBeGreaterThan(left(r.children[0]))
+    expect(overlaps(m)).toBe(false)
+  })
+})
+
+describe('layout property', () => {
+  it('reads gaji-layout and writes it back where it was', () => {
+    const doc = '---\nmindmap: true\ngaji-layout: tree\ntags: [a]\n---\n\n# R\n\n- a\n'
+    const root = parseMarkdown(doc)
+    expect(root.layout).toBe('tree')
+    expect(toMarkdown(root)).toBe(doc)
+  })
+
+  it('adds the property when a layout is chosen, and removes it for the mind map', () => {
+    const root = parseMarkdown('# R\n\n- a\n')
+    root.layout = 'trunk'
+    const withLayout = toMarkdown(root)
+    expect(withLayout).toBe('---\ngaji-layout: trunk\n---\n\n# R\n\n- a\n')
+    const again = parseMarkdown(withLayout)
+    delete again.layout
+    expect(toMarkdown(again)).toBe('# R\n\n- a\n')
+  })
+
+  it('leaves an unknown layout value alone', () => {
+    const doc = '---\ngaji-layout: spiral\n---\n\n# R\n'
+    const root = parseMarkdown(doc)
+    expect(root.layout).toBeUndefined()
+    expect(toMarkdown(root)).toBe(doc)
   })
 })

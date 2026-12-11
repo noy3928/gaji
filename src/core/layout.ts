@@ -116,3 +116,109 @@ export function layout(root: MNode, sizeOf: (id: string) => Size): Map<string, P
   column(kids.slice(k), -edge, 0, -1, 1, ROOT_GAP_Y, root.id, (i) => k + i)
   return out
 }
+
+/**
+ * How a map is laid out.
+ * - `map`: the mind map — the centre in the middle, branches growing left and right.
+ * - `tree`: a logic tree — the topic on top, each level a row below its parent.
+ * - `trunk`: a vertical stem — every level hangs off a line running down from its
+ *   parent, indented, so the whole tree reads top to bottom like an outline.
+ */
+export type LayoutMode = 'map' | 'tree' | 'trunk'
+
+const TREE_GAP_X = 18
+const TREE_GAP_Y = 44
+const TRUNK_INDENT = 32
+const TRUNK_GAP_Y = 10
+/** How far in from a node's left edge its trunk line runs down. */
+export const TRUNK_INSET = 16
+
+export function layoutFor(mode: LayoutMode, root: MNode, sizeOf: (id: string) => Size): Map<string, Placed> {
+  if (mode === 'tree') return layoutTree(root, sizeOf)
+  if (mode === 'trunk') return layoutTrunk(root, sizeOf)
+  return layout(root, sizeOf)
+}
+
+/**
+ * Top-down tree. Every node on a level gets a slot as wide as that level's widest
+ * node, so a row is spaced evenly however long each label is. Each parent sits
+ * centred over its children: right above the middle child when there is one, so
+ * that line drops straight down, or above the gap between the two middle children.
+ * Subtrees stand side by side without overlapping.
+ */
+export function layoutTree(root: MNode, sizeOf: (id: string) => Size): Map<string, Placed> {
+  const out = new Map<string, Placed>()
+  const visibleChildren = (n: MNode) => (n.collapsed ? [] : n.children)
+  /** Each child's centre relative to its parent's, and every subtree's extent around its own centre. */
+  const offset = new Map<string, number>()
+  const extent = new Map<string, { left: number; right: number }>()
+
+  // The widest node on each level sets the slot width for the whole level.
+  const slot: number[] = []
+  const widest = (n: MNode, depth: number) => {
+    slot[depth] = Math.max(slot[depth] ?? 0, sizeOf(n.id).w)
+    visibleChildren(n).forEach((c) => widest(c, depth + 1))
+  }
+
+  const measure = (n: MNode, depth: number) => {
+    const kids = visibleChildren(n)
+    let left = -slot[depth] / 2
+    let right = slot[depth] / 2
+    if (kids.length) {
+      let cursor = 0
+      const xs = kids.map((c) => {
+        measure(c, depth + 1)
+        const e = extent.get(c.id)!
+        const x = cursor - e.left
+        cursor = x + e.right + TREE_GAP_X
+        return x
+      })
+      // An odd row centres on its middle child, so that line drops straight down;
+      // an even row centres on the gap between its two middle children.
+      const half = kids.length >> 1
+      const mid = kids.length % 2 ? xs[half] : (xs[half - 1] + xs[half]) / 2
+      kids.forEach((c, i) => {
+        const x = xs[i] - mid
+        const e = extent.get(c.id)!
+        offset.set(c.id, x)
+        left = Math.min(left, x + e.left)
+        right = Math.max(right, x + e.right)
+      })
+    }
+    extent.set(n.id, { left, right })
+  }
+
+  const place = (n: MNode, cx: number, top: number, depth: number, branch: number, parent: string | null) => {
+    const { w, h } = sizeOf(n.id)
+    out.set(n.id, { id: n.id, x: cx, y: top + h / 2, w, h, side: depth ? 1 : 0, depth, branch, parent })
+    visibleChildren(n).forEach((c, i) => {
+      place(c, cx + offset.get(c.id)!, top + h + TREE_GAP_Y, depth + 1, depth ? branch : i, n.id)
+    })
+  }
+
+  widest(root, 0)
+  measure(root, 0)
+  place(root, 0, -sizeOf(root.id).h / 2, 0, -1, null)
+  return out
+}
+
+/** Vertical stem: children stack below their parent, indented, one after another. */
+export function layoutTrunk(root: MNode, sizeOf: (id: string) => Size): Map<string, Placed> {
+  const out = new Map<string, Placed>()
+  const visibleChildren = (n: MNode) => (n.collapsed ? [] : n.children)
+
+  /** Places a subtree with its top-left corner at left, top; returns the bottom of the subtree. */
+  const place = (n: MNode, left: number, top: number, depth: number, branch: number, parent: string | null): number => {
+    const { w, h } = sizeOf(n.id)
+    out.set(n.id, { id: n.id, x: left + w / 2, y: top + h / 2, w, h, side: depth ? 1 : 0, depth, branch, parent })
+    let bottom = top + h
+    visibleChildren(n).forEach((c, i) => {
+      bottom = place(c, left + TRUNK_INDENT, bottom + TRUNK_GAP_Y, depth + 1, depth ? branch : i, n.id)
+    })
+    return bottom
+  }
+
+  const { w, h } = sizeOf(root.id)
+  place(root, -w / 2, -h / 2, 0, -1, null)
+  return out
+}

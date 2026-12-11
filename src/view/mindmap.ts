@@ -1,5 +1,5 @@
 import './mindmap.css'
-import { layout, planRootDrop, type Placed } from '../core/layout'
+import { layoutFor, planRootDrop, TRUNK_INSET, type LayoutMode, type Placed } from '../core/layout'
 import { dropEmptyComments, openComment, toggleHighlight } from '../core/annotate'
 import { hasInline, parseInline, type Inline } from '../core/inline'
 import { parseLinks, type Link } from '../core/links'
@@ -97,6 +97,8 @@ export interface MindMapOptions {
   onOpenLink?: (link: Link) => void
   /** Called after every committed change with the serialized document. */
   onChange?: (markdown: string, title: string) => void
+  /** How a note without its own `gaji-layout` property is laid out. Defaults to the mind map. */
+  layout?: LayoutMode
 }
 
 interface Item {
@@ -173,6 +175,8 @@ export class MindMapView {
   private items = new Map<string, Item>()
   private placed = new Map<string, Placed>()
   private selectedId: string | null = null
+  /** Mind map, top-down logic tree or vertical stem. */
+  private layoutMode: LayoutMode = 'map'
 
   private mode: 'armed' | 'editing' = 'armed'
   private editOriginal = ''
@@ -230,6 +234,7 @@ export class MindMapView {
     this.strings = { ...DEFAULT_STRINGS, ...opts.strings }
     this.el = this.make('div')
     this.el.className = 'gj'
+    this.el.dataset.layout = this.layoutMode
     this.el.tabIndex = -1
     this.world = this.make('div')
     this.world.className = 'gj-world'
@@ -287,6 +292,34 @@ export class MindMapView {
     this.fitted = this.width > 0
     this.fit(false)
     this.select(this.root.id)
+  }
+
+  get layout(): LayoutMode {
+    return this.layoutMode
+  }
+
+  /**
+   * Switches between the mind map, the logic tree and the vertical stem, keeping the
+   * selection. The choice is saved in the note (`gaji-layout`) and can be undone.
+   */
+  setLayout(mode: LayoutMode) {
+    if (mode === this.layoutMode) return
+    const changed = this.mutate(() => {
+      if (mode === 'map') delete this.root.layout
+      else this.root.layout = mode
+    })
+    if (changed) this.fit()
+  }
+
+  /** Follows the layout the tree asks for; returns true when it changed. */
+  private followLayout() {
+    const mode = this.root.layout ?? this.opts.layout ?? 'map'
+    if (mode === this.layoutMode) return false
+    this.layoutMode = mode
+    this.el.dataset.layout = mode
+    // Node widths depend on the layout (a tree keeps labels narrower), so measure again.
+    for (const it of this.items.values()) it.sig = ''
+    return true
   }
 
   getMarkdown() {
@@ -492,6 +525,7 @@ export class MindMapView {
 
   /** Reconciles DOM items with the tree and retargets every spring. */
   private sync(immediate = false) {
+    this.followLayout()
     const visible = new Set<string>()
     const walk = (node: MNode, depth: number) => {
       visible.add(node.id)
@@ -526,7 +560,7 @@ export class MindMapView {
     }
     walk(this.root, 0)
 
-    this.placed = layout(this.root, (id) => this.items.get(id)!)
+    this.placed = layoutFor(this.layoutMode, this.root, (id) => this.items.get(id)!)
     const jump = immediate || !this.animated
 
     for (const p of this.placed.values()) {
@@ -540,8 +574,9 @@ export class MindMapView {
         // New nodes grow out of the parent's outer edge — the exact point their line
         // leaves from — so the line starts at zero length and simply extends.
         const from = (p.parent && this.items.get(p.parent)) || null
-        it.x.set(from ? from.x.value + p.side * (from.w / 2 + p.w / 2) : p.x)
-        it.y.set(from ? from.y.value : p.y)
+        const start = from ? this.growPoint({ x: from.x.value, y: from.y.value, w: from.w, h: from.h }, p, p.side) : p
+        it.x.set(start.x)
+        it.y.set(start.y)
         it.o.set(0)
         it.fresh = false
       }
@@ -574,8 +609,9 @@ export class MindMapView {
       if (home && !jump) {
         // …retracting into the same edge point they grew from.
         const side = it.placed.side || (it.placed.x >= home.x ? 1 : -1)
-        it.x.target = home.x + side * (home.w / 2 + it.w / 2)
-        it.y.target = home.y
+        const end = this.growPoint(home, it, side)
+        it.x.target = end.x
+        it.y.target = end.y
       }
       it.o.target = 0
     }
@@ -762,7 +798,43 @@ export class MindMapView {
     else this.draft.removeAttribute('d')
   }
 
+  /**
+   * Where a child's centre sits when it has just grown out of its parent (or is about
+   * to retract into it): the point its line leaves from, so the line starts at zero length.
+   */
+  private growPoint(parent: Box, child: { w: number; h: number }, side: number) {
+    if (this.layoutMode === 'tree') return { x: parent.x, y: parent.y + parent.h / 2 + child.h / 2 }
+    if (this.layoutMode === 'trunk') {
+      return { x: parent.x - parent.w / 2 + TRUNK_INSET + child.w / 2, y: parent.y + parent.h / 2 + child.h / 2 }
+    }
+    return { x: parent.x + (side || 1) * (parent.w / 2 + child.w / 2), y: parent.y }
+  }
+
   private linkPath(it: Item, parent: Item) {
+    if (this.layoutMode === 'tree') {
+      // Down from the parent, along a shared bar, down into the child: siblings'
+      // lines overlap on the bar, so a level reads as one bracket.
+      const x1 = parent.x.value
+      const y1 = parent.y.value + parent.h / 2
+      const x2 = it.x.value
+      const y2 = it.y.value - it.h / 2
+      const my = (y1 + y2) / 2
+      const dx = x2 - x1
+      const r = Math.max(0, Math.min(8, Math.abs(dx) / 2, (y2 - y1) / 2))
+      if (r < 0.5) return `M${x1},${y1}V${my}H${x2}V${y2}`
+      const s = Math.sign(dx)
+      return `M${x1},${y1}V${my - r}Q${x1},${my} ${x1 + s * r},${my}H${x2 - s * r}Q${x2},${my} ${x2},${my + r}V${y2}`
+    }
+    if (this.layoutMode === 'trunk') {
+      // Down the parent's stem, then a rounded turn into the child's left edge.
+      // Siblings share the stem, so together they draw one line.
+      const tx = parent.x.value - parent.w / 2 + TRUNK_INSET
+      const y1 = parent.y.value + parent.h / 2
+      const x2 = it.x.value - it.w / 2
+      const y2 = it.y.value
+      const r = Math.max(0, Math.min(8, y2 - y1, x2 - tx))
+      return `M${tx},${y1}V${y2 - r}Q${tx},${y2} ${tx + r},${y2}H${x2}`
+    }
     const side = it.placed.side || 1
     const x1 = parent.x.value + (side * parent.w) / 2
     const y1 = parent.y.value
@@ -1408,8 +1480,12 @@ export class MindMapView {
     const from = parent.children.findIndex((c) => c.id === id)
     const others = parent.children.filter((c) => c.id !== id)
     const sideOf = (c: MNode) => this.placed.get(c.id)?.side ?? 1
-    const above = (c: MNode) => (this.placed.get(c.id)?.y ?? 0) < at.y
-    if (parent === this.root) {
+    // In a logic tree siblings stand in a row, so their order runs left to right.
+    const above =
+      this.layoutMode === 'tree'
+        ? (c: MNode) => (this.placed.get(c.id)?.x ?? 0) < at.x
+        : (c: MNode) => (this.placed.get(c.id)?.y ?? 0) < at.y
+    if (parent === this.root && this.layoutMode === 'map') {
       // A main branch lands on whichever side of the root it was dropped, and from
       // then on the sides stay where they were put instead of rebalancing.
       const { index, split } = planRootDrop(
@@ -1725,6 +1801,27 @@ export class MindMapView {
     const here = id ? this.placed.get(id) : null
     const node = id ? findNode(this.root, id) : null
     if (!id || !here || !node) return { next: null, expand: null }
+    const firstChild = () => {
+      const first = node.children[0]?.id ?? null
+      return { next: first, expand: first && node.collapsed ? id : null }
+    }
+
+    if (this.layoutMode === 'tree') {
+      // Down into the children, up to the parent, left and right along the row.
+      if (key === 'ArrowDown') return firstChild()
+      if (key === 'ArrowUp') return { next: here.parent, expand: null }
+      const row = [...this.placed.values()].filter((p) => p.depth === here.depth).sort((a, b) => a.x - b.x)
+      const at = row.findIndex((p) => p.id === id)
+      return { next: row[at + (key === 'ArrowRight' ? 1 : -1)]?.id ?? null, expand: null }
+    }
+    if (this.layoutMode === 'trunk') {
+      // Like an outline: up and down through every line, left to the parent, right into the children.
+      if (key === 'ArrowRight') return firstChild()
+      if (key === 'ArrowLeft') return { next: here.parent, expand: null }
+      const lines = [...this.placed.values()].sort((a, b) => a.y - b.y)
+      const at = lines.findIndex((p) => p.id === id)
+      return { next: lines[at + (key === 'ArrowDown' ? 1 : -1)]?.id ?? null, expand: null }
+    }
 
     if (key === 'ArrowLeft' || key === 'ArrowRight') {
       const dir = key === 'ArrowRight' ? 1 : -1

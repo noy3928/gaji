@@ -76,6 +76,15 @@ Type `[[` while editing a node to pick a note, as in Obsidian: matching notes ap
 
 Write `[[Note name]]`, `[[Note name|label]]` or a web address in a node. Links appear underlined; select one to follow it. Wiki links open in Obsidian as usual, web addresses open in your browser.
 
+## Logic tree and vertical stem
+
+The same note can also be laid out two other ways. Run **Lay out as logic tree**, **Lay out as vertical stem** or **Lay out as mind map** from the command palette. The choice is saved in the note's `gaji-layout` property, so it opens the same way next time; going back to the mind map removes the property.
+
+- **Logic tree** (`gaji-layout: tree`): the topic on top, each level a row below it. Nodes on a level are evenly spaced, and each parent stands centred over its children. `↓` goes into the children, `↑` to the parent, `←` `→` along the row.
+- **Vertical stem** (`gaji-layout: trunk`): a line runs down from the topic and each level hangs off it, indented, so the note reads top to bottom like an outline. `↑` `↓` go line by line, `←` to the parent, `→` into the children.
+
+Editing, checkboxes and dragging work as in the mind map, and switching layouts can be undone with `Cmd+Z`.
+
 ## Mandalart
 
 Gaji also shows a goal as a mandalart: one goal in the centre, eight areas around it, and eight actions around each area, in a 9×9 grid. Run **Create new mandalart** from the command palette, or add `mandalart: true` to a note's properties.

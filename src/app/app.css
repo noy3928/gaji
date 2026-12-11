@@ -250,6 +250,25 @@ body {
   color: var(--ga-ink);
 }
 
+.ga-segment {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--ga-fill);
+}
+
+.ga-segment .ga-chip {
+  min-width: 44px;
+  height: 24px;
+  background: transparent;
+}
+
+.ga-segment .ga-chip[aria-pressed='true'] {
+  background: var(--ga-fill-strong);
+  color: var(--ga-ink);
+}
+
 .ga-chip:active {
   transform: scale(0.95);
 }

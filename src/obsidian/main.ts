@@ -1,6 +1,7 @@
 import { MarkdownView, Menu, Plugin, prepareFuzzySearch, TextFileView, TFile, type WorkspaceLeaf } from 'obsidian'
 import { isMandalart, mandalartTemplate } from '../core/mandalart'
 import { MandalartView } from '../view/mandalart'
+import type { LayoutMode } from '../core/layout'
 import { MindMapView, type MenuItem } from '../view/mindmap'
 import './obsidian.css'
 import { isMindmap } from './document'
@@ -105,6 +106,11 @@ class GajiView extends TextFileView {
   }
 
   clear() {}
+
+  /** Lays the note out as a mind map, logic tree or vertical stem; saved in its properties. */
+  setLayout(mode: LayoutMode) {
+    this.map?.setLayout(mode)
+  }
 }
 
 /** A note marked `mandalart: true`, shown as the 9×9 grid. */
@@ -195,6 +201,25 @@ export default class GajiPlugin extends Plugin {
         return true
       },
     })
+
+    // One command per layout, so each can get its own hotkey in Obsidian's settings.
+    const layouts: [LayoutMode, string][] = [
+      ['map', t.layoutMap],
+      ['tree', t.layoutTree],
+      ['trunk', t.layoutTrunk],
+    ]
+    for (const [mode, name] of layouts) {
+      this.addCommand({
+        id: `layout-${mode}`,
+        name,
+        checkCallback: (checking) => {
+          const view = this.app.workspace.getActiveViewOfType(GajiView)
+          if (!view) return false
+          if (!checking) view.setLayout(mode)
+          return true
+        },
+      })
+    }
 
     this.addCommand({
       id: 'new',

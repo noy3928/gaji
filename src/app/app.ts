@@ -1,6 +1,7 @@
 import './app.css'
 import { MindMapView } from '../view/mindmap'
 import type { Link } from '../core/links'
+import type { LayoutMode } from '../core/layout'
 import type { DocMeta, Host } from './host'
 
 const WELCOME = `---
@@ -67,6 +68,8 @@ export class App {
   private library = h('div', 'ga-panel ga-library')
   private help = h('div', 'ga-panel ga-help')
   private zoomButton = h('button', 'ga-chip')
+  /** Switches the note between the mind map, a top-down logic tree and a vertical stem. */
+  private layoutButtons = new Map<LayoutMode, HTMLButtonElement>()
 
   constructor(
     private mount: HTMLElement,
@@ -185,11 +188,14 @@ export class App {
     // A note without a `# Title` shows its file name in the centre.
     this.view.setMarkdown(markdown, this.docId ?? '')
     this.setTitle(this.view.title)
+    this.markLayout()
     this.updateZoom()
   }
 
   private changed(markdown: string, title: string) {
     this.setTitle(title)
+    // Undo can switch the layout back, so the buttons follow every change.
+    this.markLayout()
     this.pending = { markdown, title }
     window.clearTimeout(this.saveTimer)
     this.saveTimer = window.setTimeout(() => void this.flush(), 350)
@@ -201,6 +207,10 @@ export class App {
   }
 
   // ── chrome ──
+
+  private markLayout() {
+    for (const [mode, button] of this.layoutButtons) button.setAttribute('aria-pressed', String(mode === this.view.layout))
+  }
 
   private buildChrome() {
     this.titleButton.append(this.titleText, h('span', 'ga-chevron'))
@@ -220,7 +230,21 @@ export class App {
       this.closePanels(false)
       this.help.classList.toggle('open', open)
     })
-    corner.append(this.zoomButton, helpButton)
+    const layouts: [LayoutMode, string][] = [['map', '맵'], ['tree', '트리'], ['trunk', '줄기']]
+    const group = h('div', 'ga-segment')
+    for (const [mode, label] of layouts) {
+      const button = h('button', 'ga-chip', label)
+      button.addEventListener('click', () => {
+        this.view.setLayout(mode)
+        this.markLayout()
+        this.updateZoom()
+        this.view.focus()
+      })
+      this.layoutButtons.set(mode, button)
+      group.append(button)
+    }
+    this.markLayout()
+    corner.append(group, this.zoomButton, helpButton)
 
     for (const [keys, label] of SHORTCUTS) {
       const row = h('div', 'ga-help-row')
