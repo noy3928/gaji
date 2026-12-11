@@ -18,6 +18,12 @@ import { createNode, type MNode } from './model'
  */
 export const CLOCKWISE = [1, 2, 5, 8, 7, 6, 3, 0] as const
 export const MAX_LEVEL = 4
+/**
+ * The most levels a note opens with by itself. Each level triples the grid's side,
+ * so level 4 is 81×81 = 6,561 cells: one deep branch must not open that on its own
+ * (it froze Obsidian). Deeper levels open only when asked for, with "expand".
+ */
+export const AUTO_LEVEL = 3
 
 /** Which of the 8 slots (0–7) a position (0–8) holds, or -1 for the centre. */
 export const slotAt = (position: number) => (CLOCKWISE as readonly number[]).indexOf(position)
@@ -68,6 +74,11 @@ export function trimEmpty(node: MNode) {
 export function depthOf(node: MNode): number {
   const kids = node.children.slice(0, 8)
   return kids.length ? 1 + Math.max(...kids.map(depthOf)) : 0
+}
+
+/** The level a note opens at: the classic 9×9 at least, deeper as the note needs, up to AUTO_LEVEL. */
+export function autoLevel(goal: MNode): number {
+  return Math.min(AUTO_LEVEL, Math.max(2, depthOf(goal)))
 }
 
 /** Done and total to-dos among a node's (first 8) children. */

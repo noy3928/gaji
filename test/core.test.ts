@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { dropEmptyComments, openComment, splitTail, toggleHighlight } from '../src/core/annotate'
 import { parseInline, type Inline } from '../src/core/inline'
-import { depthOf, ensureNode, isHub, isMandalart, mandalartTemplate, pathAt, progress, trimEmpty } from '../src/core/mandalart'
+import { autoLevel, depthOf, ensureNode, isHub, isMandalart, mandalartTemplate, pathAt, progress, trimEmpty } from '../src/core/mandalart'
 import { findRefs, resolveRef, toggleRef } from '../src/core/refs'
 import { isMindmap } from '../src/obsidian/document'
 import { layout, planRootDrop, splitIndex, layoutTree, layoutTrunk } from '../src/core/layout'
@@ -652,5 +652,18 @@ describe('layout property', () => {
     const root = parseMarkdown(doc)
     expect(root.layout).toBeUndefined()
     expect(toMarkdown(root)).toBe(doc)
+  })
+})
+
+describe('mandalart opening level', () => {
+  const chain = (depth: number): MNode => (depth ? createNode('n', [chain(depth - 1)]) : createNode('leaf'))
+
+  it('opens at 9×9 for a shallow note and grows with the note', () => {
+    expect(autoLevel(createNode('g', [createNode('a')]))).toBe(2)
+    expect(autoLevel(chain(3))).toBe(3)
+  })
+
+  it('never opens past 27×27 by itself, however deep one branch goes', () => {
+    expect(autoLevel(chain(7))).toBe(3)
   })
 })
