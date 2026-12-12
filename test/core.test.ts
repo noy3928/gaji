@@ -667,3 +667,22 @@ describe('mandalart opening level', () => {
     expect(autoLevel(chain(7))).toBe(3)
   })
 })
+
+describe('branches shown from another note', () => {
+  it('are never written into the note', () => {
+    const note = '# 지도\n\n- [[ux]]\n- 내 가지\n'
+    const root = parseMarkdown(note)
+    const sub = parseMarkdown('# ux\n\n- 원칙\n\t- 상태를 보여 준다\n').children
+    const mark = (n: MNode) => {
+      n.foreign = 'ux.md'
+      n.children.forEach(mark)
+    }
+    sub.forEach(mark)
+    root.children[0].children.push(...sub)
+    root.children[0].embedded = true
+    expect(toMarkdown(root)).toBe(note)
+    // …while the note's own edits still are.
+    root.children[1].text = '내 가지 고침'
+    expect(toMarkdown(root)).toBe('# 지도\n\n- [[ux]]\n- 내 가지 고침\n')
+  })
+})

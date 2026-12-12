@@ -1,4 +1,4 @@
-import { MarkdownView, Menu, Plugin, prepareFuzzySearch, TextFileView, TFile, type WorkspaceLeaf } from 'obsidian'
+import { MarkdownView, Menu, Notice, Plugin, prepareFuzzySearch, TextFileView, TFile, type WorkspaceLeaf } from 'obsidian'
 import { isMandalart, mandalartTemplate } from '../core/mandalart'
 import { MandalartView } from '../view/mandalart'
 import type { LayoutMode } from '../core/layout'
@@ -74,6 +74,13 @@ class GajiView extends TextFileView {
         strings: t,
         // Right-click and two-finger click open Obsidian's own menu.
         onNodeMenu: showMenu,
+        // "Show this note here": read the note a link points at, resolved as Obsidian resolves links.
+        loadNote: async (target) => {
+          const dest = this.app.metadataCache.getFirstLinkpathDest(target.split('#')[0], this.file?.path ?? '')
+          if (!dest || dest.extension !== 'md') return null
+          return { key: dest.path, self: dest.path === this.file?.path, markdown: await this.app.vault.cachedRead(dest) }
+        },
+        onNotice: (text) => void new Notice(text),
         // `[[` offers the vault's notes, best matches first, linked the way Obsidian would link them.
         suggestLinks: (query) => {
           const source = this.file?.path ?? ''

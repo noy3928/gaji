@@ -81,6 +81,13 @@ export class App {
       marker: true,
       onChange: (markdown, title) => this.changed(markdown, title),
       onOpenLink: (link) => void this.follow(link),
+      // "이어 보기": another mind map of the folder, shown under its link.
+      loadNote: async (target) => {
+        const name = target.split('#')[0].trim()
+        const docs = await this.host.list()
+        const doc = docs.find((d) => d.id === name) ?? docs.find((d) => d.title === name)
+        return doc ? { key: doc.id, self: doc.id === this.docId, markdown: await this.host.read(doc.id) } : null
+      },
       // `[[` offers the other mind maps in the folder.
       suggestLinks: async (query) => {
         const q = query.trim().toLowerCase()

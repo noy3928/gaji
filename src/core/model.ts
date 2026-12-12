@@ -11,6 +11,13 @@ export interface MNode {
    */
   split?: number
   /**
+   * Set on nodes shown from another note ("이어 보기"): where they came from. They are
+   * only looked at here — never edited, and never written into this note.
+   */
+  foreign?: string
+  /** Set on a link node while the note it links to is shown under it. */
+  embedded?: boolean
+  /**
    * Root only. How the note asks to be laid out (`gaji-layout:` in its properties):
    * a top-down logic tree or a vertical stem. Unset means the mind map.
    */

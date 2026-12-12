@@ -662,3 +662,19 @@
 .gj-world.moving {
   will-change: transform;
 }
+
+/*
+ * Branches shown from another note ("이어 보기"): a tone quieter and joined by
+ * dashed lines, so it is plain where this note ends. They cannot be edited here.
+ */
+.gj-node.foreign:not(.selected) {
+  color: var(--gj-ink-2);
+}
+
+.gj-node.foreign .gj-add {
+  display: none;
+}
+
+.gj-edges path.foreign:not(.trail) {
+  stroke-dasharray: 3 4;
+}

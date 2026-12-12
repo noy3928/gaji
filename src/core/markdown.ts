@@ -184,16 +184,19 @@ export function toMarkdown(root: MNode, options: WriteOptions = {}): string {
       out.push(node.task === undefined ? line : line.trimEnd())
     }
     out.push(...(node.trail ?? []))
-    node.children.forEach((c) => walk(c, level, true, depth + 1))
+    own(node).forEach((c) => walk(c, level, true, depth + 1))
   }
+
+  // Branches shown from another note are not this note's to write.
+  const own = (node: MNode) => node.children.filter((c) => c.foreign === undefined)
 
   // Below a heading, list items come before sub-headings: in Markdown, whatever
   // follows a heading belongs to it. Keeping that order makes the note read back
   // as the same tree.
   const children = (node: MNode, level: number) => {
     const isHeading = (c: MNode) => c.heading !== undefined && level < 6
-    node.children.filter((c) => !isHeading(c)).forEach((c) => walk(c, level, false, 0))
-    node.children.filter(isHeading).forEach((c) => walk(c, level, false, 0))
+    own(node).filter((c) => !isHeading(c)).forEach((c) => walk(c, level, false, 0))
+    own(node).filter(isHeading).forEach((c) => walk(c, level, false, 0))
   }
 
   // The parser never counts the title as an open heading, so a second `# ` stays a level-1 heading.

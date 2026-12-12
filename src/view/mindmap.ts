@@ -1,6 +1,6 @@
 import './mindmap.css'
 import { layoutFor, planRootDrop, TRUNK_INSET, type LayoutMode, type Placed } from '../core/layout'
-import { dropEmptyComments, openComment, toggleHighlight } from '../core/annotate'
+import { dropEmptyComments, openComment, splitTail, toggleHighlight } from '../core/annotate'
 import { hasInline, parseInline, type Inline } from '../core/inline'
 import { parseLinks, type Link } from '../core/links'
 import { findRefs, randomBlockId, resolveRef, toggleRef, type Ref } from '../core/refs'
@@ -43,6 +43,20 @@ export interface MindMapStrings {
   menuConnect: string
   menuTask: string
   menuDelete: string
+  /** Showing a linked note's branches under its link ("이어 보기"). */
+  menuEmbed: string
+  menuUnembed: string
+  menuOpenNote: string
+  embedEmpty: string
+  embedMissing: string
+  embedLoop: string
+}
+
+/** A note fetched to be shown under a link. `key` identifies it and opens it; `self` marks the note being shown. */
+export interface LoadedNote {
+  key: string
+  markdown: string
+  self?: boolean
 }
 
 /** One entry of the node menu. A host may draw it with its own menu (Obsidian does). */
@@ -80,6 +94,12 @@ const DEFAULT_STRINGS: MindMapStrings = {
   menuConnect: '다른 노드와 잇기',
   menuTask: '할 일로 바꾸기',
   menuDelete: '지우기',
+  menuEmbed: '이 노트 이어 보기',
+  menuUnembed: '이어 보기 닫기',
+  menuOpenNote: '노트 열기',
+  embedEmpty: '이 노트에는 이어 볼 가지가 없습니다.',
+  embedMissing: '노트를 찾지 못했습니다.',
+  embedLoop: '이미 위에서 펼쳐진 노트입니다.',
 }
 
 export interface MindMapOptions {
@@ -93,6 +113,10 @@ export interface MindMapOptions {
   onNodeMenu?: (items: MenuItem[], event: MouseEvent) => void
   /** Notes to offer while typing `[[query`. Links to this map's sections (`[[#`) are offered by the map itself. */
   suggestLinks?: (query: string) => LinkSuggestion[] | Promise<LinkSuggestion[]>
+  /** Fetches the note a link points at, to show its branches under the link. */
+  loadNote?: (target: string) => Promise<LoadedNote | null>
+  /** Shows a short message (Obsidian's Notice). */
+  onNotice?: (text: string) => void
   /** Called when a link inside a node is followed. */
   onOpenLink?: (link: Link) => void
   /** Called after every committed change with the serialized document. */
@@ -535,6 +559,8 @@ export class MindMapView {
         it.leaving = false
         it.el.classList.remove('leaving')
       }
+      it.el.classList.toggle('foreign', node.foreign !== undefined)
+      it.path.classList.toggle('foreign', node.foreign !== undefined)
       const editingThis = this.mode === 'editing' && node.id === this.selectedId
       // The selected node shows its source text (`[[Note]]`); every other node shows links rendered.
       if (!editingThis) this.renderLabel(it, node.id === this.selectedId)
@@ -975,7 +1001,7 @@ export class MindMapView {
     this.trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }]
 
     if (id && this.items.has(id) && !this.items.get(id)!.leaving) {
-      if (target.closest('.gj-add')) {
+      if (target.closest('.gj-add') && !this.isForeign(id)) {
         // Click: grow a branch, as Tab does. Drag onto another node: connect the two.
         e.preventDefault()
         this.select(id)
@@ -1010,7 +1036,10 @@ export class MindMapView {
       if (prev && prev.id === id && e.timeStamp - prev.t < 450 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 6) {
         this.lastPress = null
         this.select(id)
-        this.beginEdit('end')
+        // A branch from another note is edited in that note: go there.
+        const from = findNode(this.root, id)?.foreign
+        if (from !== undefined) this.opts.onOpenLink?.({ kind: 'wiki', target: from })
+        else this.beginEdit('end')
         return
       }
       const linkEl = id === this.selectedId ? null : target.closest<HTMLElement>('.gj-link')
@@ -1065,7 +1094,7 @@ export class MindMapView {
     }
 
     if (!g.started) {
-      if (g.id === this.root.id || Math.hypot(dx, dy) < DRAG_THRESHOLD) return
+      if (g.id === this.root.id || this.isForeign(g.id) || Math.hypot(dx, dy) < DRAG_THRESHOLD) return
       g.started = true
       if (g.link) this.select(g.id)
       g.ids = subtreeIds(findNode(this.root, g.id)!).filter((id) => this.items.has(id))
@@ -1189,13 +1218,68 @@ export class MindMapView {
     this.mutate(() => {
       const from = findNode(this.root, fromId)
       const to = findNode(this.root, toId)
-      if (!from || !to) return false
+      if (!from || !to || from.foreign !== undefined || to.foreign !== undefined) return false
       return toggleRef(this.root, from, to, randomBlockId)
     })
     // The texts changed under the labels: draw them again.
     for (const it of this.items.values()) it.shown = ''
     this.sync()
     this.select(fromId)
+  }
+
+  // ───────────────────────── showing a linked note under its link ─────────────────────────
+
+  private isForeign(id: string) {
+    return findNode(this.root, id)?.foreign !== undefined
+  }
+
+  /** The note a node points at, when the node is nothing but one link to a note. */
+  private embedTarget(node: MNode): string | null {
+    if (node === this.root) return null
+    const parts = parseLinks(splitTail(node.text).main).filter((seg) => seg.link || seg.text.trim())
+    const link = parts.length === 1 ? parts[0].link : undefined
+    return link?.kind === 'wiki' && !link.target.startsWith('#') ? link.target : null
+  }
+
+  /**
+   * Shows the linked note's branches under the link, or takes them away again. They
+   * live only on screen: nothing is written to either note, and reopening the map
+   * shows it as it is in the file.
+   */
+  private async toggleEmbed(id: string) {
+    const node = findNode(this.root, id)
+    if (!node) return
+    this.commitEdit()
+    if (node.embedded) {
+      node.children = node.children.filter((c) => c.foreign === undefined)
+      delete node.embedded
+      this.sync()
+      this.select(id)
+      return
+    }
+    const target = this.embedTarget(node)
+    if (!target || !this.opts.loadNote) return
+    const note = await this.opts.loadNote(target)
+    const here = findNode(this.root, id) // the map may have changed while the note was read
+    if (!here || here.embedded) return
+    if (!note) return this.opts.onNotice?.(this.strings.embedMissing)
+    // A note already open above this link (or the map itself) would unfold for ever.
+    const above = new Set<string>()
+    for (let n: MNode | null = here; n; n = findParent(this.root, n.id)) if (n.foreign !== undefined) above.add(n.foreign)
+    if (note.self || above.has(note.key)) return this.opts.onNotice?.(this.strings.embedLoop)
+    const branches = parseMarkdown(note.markdown).children
+    if (!branches.length) return this.opts.onNotice?.(this.strings.embedEmpty)
+    const mark = (n: MNode) => {
+      n.foreign = note.key
+      n.children.forEach(mark)
+    }
+    branches.forEach(mark)
+    here.children.push(...branches)
+    here.embedded = true
+    here.collapsed = false
+    this.sync()
+    this.select(id)
+    this.reveal(id)
   }
 
   // ───────────────────────── node menu ─────────────────────────
@@ -1218,6 +1302,15 @@ export class MindMapView {
     const t = this.strings
     const isRoot = node === this.root
     const items: MenuItem[] = []
+    if (this.opts.loadNote && (node.embedded || this.embedTarget(node))) {
+      items.push({ title: node.embedded ? t.menuUnembed : t.menuEmbed, icon: node.embedded ? 'fold-vertical' : 'unfold-vertical', run: () => void this.toggleEmbed(id) })
+    }
+    if (node.foreign !== undefined) {
+      // Shown from another note: it can be looked at and opened, nothing more.
+      const from = node.foreign
+      items.push({ title: t.menuOpenNote, icon: 'file-text', run: () => this.opts.onOpenLink?.({ kind: 'wiki', target: from }) })
+      return items
+    }
     if (!isRoot) {
       const hasComment = /%%[\s\S]*?%%/.test(node.text)
       items.push({ title: hasComment ? t.menuEditComment : t.menuComment, icon: 'message-square', keys: '⌘J', run: () => this.writeComment() })
@@ -1387,7 +1480,7 @@ export class MindMapView {
   private writeComment() {
     const id = this.selectedId
     const it = id ? this.items.get(id) : null
-    if (!id || !it || id === this.root.id) return
+    if (!id || !it || id === this.root.id || this.isForeign(id)) return
     this.beginEdit('end')
     const { text, caret } = openComment(it.node.text)
     it.label.textContent = text
@@ -1399,6 +1492,7 @@ export class MindMapView {
   private toggleNodeHighlight() {
     const id = this.selectedId
     if (!id) return
+    if (this.isForeign(id)) return
     this.mutate(() => {
       const node = findNode(this.root, id)
       if (!node) return false
@@ -1429,7 +1523,7 @@ export class MindMapView {
   }
 
   private startLinking() {
-    if (!this.selectedId || this.selectedId === this.root.id) return
+    if (!this.selectedId || this.selectedId === this.root.id || this.isForeign(this.selectedId)) return
     this.linkFrom = this.selectedId
     this.items.get(this.linkFrom)?.el.classList.add('link-source')
     this.el.classList.add('linking')
@@ -1460,7 +1554,7 @@ export class MindMapView {
     const p = this.toWorld(clientX, clientY)
     const slop = 12
     for (const [id, it] of this.items) {
-      if (it.leaving || it.held || g.ids.includes(id)) continue
+      if (it.leaving || it.held || g.ids.includes(id) || it.node.foreign !== undefined) continue
       if (Math.abs(p.x - it.x.value) <= it.w / 2 + slop && Math.abs(p.y - it.y.value) <= it.h / 2 + slop) return id
     }
     return null
@@ -1536,6 +1630,13 @@ export class MindMapView {
    * flips the node into editing, while arrows/Tab/Enter stay navigation keys.
    */
   private arm(it: Item) {
+    if (it.node.foreign !== undefined) {
+      // Branches from another note are for looking: no caret, but the keys still move.
+      it.label.removeAttribute('contenteditable')
+      this.doc.getSelection()?.removeAllRanges()
+      this.el.focus({ preventScroll: true })
+      return
+    }
     it.label.contentEditable = 'plaintext-only'
     if (it.label.contentEditable !== 'plaintext-only') it.label.contentEditable = 'true'
     it.label.focus({ preventScroll: true })
@@ -1553,7 +1654,7 @@ export class MindMapView {
 
   private beginEdit(caret: 'keep' | 'start' | 'end') {
     const it = this.selectedId ? this.items.get(this.selectedId) : null
-    if (!it || this.mode === 'editing') return
+    if (!it || this.mode === 'editing' || it.node.foreign !== undefined) return
     if (!this.editIsNew) this.snapshot()
     this.editOriginal = it.node.text
     this.mode = 'editing'
@@ -1711,7 +1812,7 @@ export class MindMapView {
   private insert(parentId: string, index?: number, side?: 1 | -1, like?: MNode) {
     this.commitEdit()
     const parent = findNode(this.root, parentId)
-    if (!parent) return
+    if (!parent || parent.foreign !== undefined || like?.foreign !== undefined) return
     this.snapshot()
     parent.collapsed = false
     const node = createNode('')
@@ -1752,7 +1853,7 @@ export class MindMapView {
 
   private deleteSelected() {
     const id = this.selectedId
-    if (!id || id === this.root.id) return
+    if (!id || id === this.root.id || this.isForeign(id)) return
     const parent = findParent(this.root, id)!
     const at = parent.children.findIndex((c) => c.id === id)
     const next = parent.children[at + 1] ?? parent.children[at - 1] ?? parent
@@ -1764,6 +1865,8 @@ export class MindMapView {
 
   private toggleCollapse(id: string) {
     const node = findNode(this.root, id)
+    // On a bare link, "unfold" means showing the note it points at.
+    if (node && !node.children.length && this.embedTarget(node)) return void this.toggleEmbed(id)
     if (!node || !node.children.length || node === this.root) return
     this.commitEdit()
     this.snapshot()
@@ -1773,6 +1876,7 @@ export class MindMapView {
 
   /** Plain → open task, open ⇄ done. With `remove`, a task goes back to a plain branch. */
   private toggleTask(id: string, remove = false) {
+    if (this.isForeign(id)) return
     this.mutate(() => {
       // Looked up inside: committing an edit first may have changed the tree.
       const node = findNode(this.root, id)
@@ -1785,7 +1889,7 @@ export class MindMapView {
   private nudge(delta: number) {
     const id = this.selectedId
     const parent = id ? findParent(this.root, id) : null
-    if (!id || !parent) return
+    if (!id || !parent || this.isForeign(id)) return
     const at = parent.children.findIndex((c) => c.id === id)
     const to = at + delta
     if (to < 0 || to >= parent.children.length) return

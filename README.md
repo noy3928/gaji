@@ -59,6 +59,12 @@ On Windows and Linux, use `Ctrl` for `Cmd` and `Alt` for `Option`.
 - **Highlight**: `Cmd+Shift+H` marks the whole node as `==…==`. Highlights, here and inside text, are drawn as a marker stroke across the lower part of the line rather than a filled box.
 - **Node menu**: right-click a node, or click it with two fingers on a trackpad, for comment, highlight, connect, task and delete. In Obsidian this is Obsidian's own menu.
 
+### Showing a linked note in place
+
+A node that is only a link to a note, such as `[[UX]]`, can show that note's branches under it. Right-click the node and choose **Show this note here** (or press `Cmd+/` on it). The branches appear a tone quieter, joined by dashed lines. They are for reading: double-click one to open its note and edit it there. **Hide the shown note** takes them away again.
+
+Nothing is written to either note, and reopening the map shows it as it is in the file. Links never unfold by themselves, so a map that uses links as leaves stays as you wrote it.
+
 ### Formatting
 
 `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlight==` and `` `code` `` show formatted in the map. The selected node shows what you typed, so you can edit the marks.
