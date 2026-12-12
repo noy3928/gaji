@@ -80,7 +80,7 @@ Connections are written as Obsidian links within the note, so they work in Obsid
 Type `[[` while editing a node to pick a note, as in Obsidian: matching notes appear under the node; use the arrow keys and `Enter` or `Tab`, or click one. `[[#` offers the sections (headings) of the map itself. `Esc` closes the list and keeps editing.
 
 
-Write `[[Note name]]`, `[[Note name|label]]` or a web address in a node. Links appear underlined; select one to follow it. Wiki links open in Obsidian as usual, web addresses open in your browser.
+Write `[[Note name]]`, `[[Note name|label]]` or a web address in a node. Links appear underlined; select one to follow it, or `Cmd`-click anywhere on the node (`Ctrl`-click on Windows and Linux) to open its link in a new tab. Wiki links open in Obsidian as usual, web addresses open in your browser.
 
 ## Logic tree and vertical stem
 

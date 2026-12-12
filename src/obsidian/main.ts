@@ -99,9 +99,9 @@ class GajiView extends TextFileView {
           this.data = next
           this.requestSave()
         },
-        onOpenLink: (link) => {
+        onOpenLink: (link, newTab) => {
           if (link.kind === 'url') window.open(link.target)
-          else void this.app.workspace.openLinkText(link.target, this.file?.path ?? '', false)
+          else void this.app.workspace.openLinkText(link.target, this.file?.path ?? '', newTab ? 'tab' : false)
         },
       })
       return
@@ -170,9 +170,9 @@ class MandalartFileView extends TextFileView {
           this.data = next
           this.requestSave()
         },
-        onOpenLink: (link) => {
+        onOpenLink: (link, newTab) => {
           if (link.kind === 'url') window.open(link.target)
-          else void this.app.workspace.openLinkText(link.target, this.file?.path ?? '', false)
+          else void this.app.workspace.openLinkText(link.target, this.file?.path ?? '', newTab ? 'tab' : false)
         },
         onNodeMenu: showMenu,
       })

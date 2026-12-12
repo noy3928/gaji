@@ -43,7 +43,7 @@ export interface MandalartOptions {
   fallbackTitle?: string
   strings?: Partial<MandalartStrings>
   onChange?: (markdown: string) => void
-  onOpenLink?: (link: Link) => void
+  onOpenLink?: (link: Link, newTab?: boolean) => void
   /** Draws the cell menu with the host's own UI (Obsidian does). Without it, right-click does nothing. */
   onNodeMenu?: (items: MenuItem[], event: MouseEvent) => void
 }
@@ -679,6 +679,18 @@ export class MandalartView {
     const here = !!at && at.row === this.row && at.col === this.col
     if (this.mode === 'editing' && here) return // let the caret follow the click
     e.preventDefault()
+    if (at && (e.metaKey || e.ctrlKey)) {
+      // ⌘-click (Ctrl-click) a cell with a link: open it in a new tab.
+      const on = target.closest<HTMLElement>('.gj-link')
+      const link = on
+        ? ({ kind: on.dataset.kind, target: on.dataset.target } as Link)
+        : parseLinks(nodeAt(this.goal, this.view(at.row, at.col).path)?.text ?? '').find((s) => s.link)?.link
+      if (link) {
+        this.skipMenuUntil = e.timeStamp + 600
+        this.opts.onOpenLink?.(link, true)
+        return
+      }
+    }
     if (at) {
       if (target.closest('.gm-check')) {
         this.select(at.row, at.col, false)
@@ -750,10 +762,13 @@ export class MandalartView {
     this.arm()
   }
 
+  private skipMenuUntil = 0
+
   private onContextMenu = (e: MouseEvent) => {
     const at = this.cellFrom(e.target)
     if (!at || !this.opts.onNodeMenu) return
     e.preventDefault()
+    if (e.timeStamp < this.skipMenuUntil) return
     this.select(at.row, at.col, false)
     const node = this.selectedNode()
     const t = this.strings

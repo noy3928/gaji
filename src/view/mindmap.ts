@@ -118,7 +118,7 @@ export interface MindMapOptions {
   /** Shows a short message (Obsidian's Notice). */
   onNotice?: (text: string) => void
   /** Called when a link inside a node is followed. */
-  onOpenLink?: (link: Link) => void
+  onOpenLink?: (link: Link, newTab?: boolean) => void
   /** Called after every committed change with the serialized document. */
   onChange?: (markdown: string, title: string) => void
   /** How a note without its own `gaji-layout` property is laid out. Defaults to the mind map. */
@@ -1023,6 +1023,19 @@ export class MindMapView {
       }
       if (this.mode === 'editing' && id === this.selectedId) return // let the caret follow the click
       e.preventDefault()
+      if (e.metaKey || e.ctrlKey) {
+        // ⌘-click (Ctrl-click) a node with a link: open it in a new tab, wherever the node was clicked.
+        const on = target.closest<HTMLElement>('.gj-link')
+        const node = findNode(this.root, id)
+        const link = on
+          ? ({ kind: on.dataset.kind, target: on.dataset.target } as Link)
+          : (parseLinks(node?.text ?? '').find((seg) => seg.link)?.link ?? (node?.foreign !== undefined ? ({ kind: 'wiki', target: node.foreign }) : undefined))
+        if (link) {
+          this.skipMenuUntil = e.timeStamp + 600 // on macOS a Ctrl-click also asks for the menu
+          this.followLink(link, true)
+          return
+        }
+      }
       if (target.closest('.gj-badge') || e.altKey) {
         this.select(id)
         this.toggleCollapse(id)
@@ -1192,7 +1205,9 @@ export class MindMapView {
   }
 
   /** A link to another node of this map selects that node; any other link goes to the host. */
-  private followLink(link: Link) {
+  private skipMenuUntil = 0
+
+  private followLink(link: Link, newTab = false) {
     const target = link.kind === 'wiki' && link.target.startsWith('#') ? resolveRef(this.root, link.target) : null
     if (target) {
       for (let n = findParent(this.root, target.id); n; n = findParent(this.root, n.id)) n.collapsed = false
@@ -1201,7 +1216,7 @@ export class MindMapView {
       this.reveal(target.id)
       return
     }
-    this.opts.onOpenLink?.(link)
+    this.opts.onOpenLink?.(link, newTab)
   }
 
   private nodeAt(p: { x: number; y: number }, except: string[] = []): string | null {
@@ -1288,6 +1303,7 @@ export class MindMapView {
     const id = (e.target as HTMLElement).closest<HTMLElement>('.gj-node')?.dataset.id
     if (!id || !this.items.has(id) || (e.target as HTMLElement).closest('.gj-menu, .gj-suggest')) return
     e.preventDefault()
+    if (e.timeStamp < this.skipMenuUntil) return
     if (this.mode === 'editing' && id === this.selectedId) this.commitEdit()
     this.closeMenu()
     if (id !== this.selectedId) this.select(id)
