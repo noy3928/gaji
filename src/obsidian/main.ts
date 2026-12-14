@@ -119,14 +119,14 @@ class GajiView extends TextFileView {
   }
 
   private buildSwitch() {
-    const group = this.contentEl.createDiv({ cls: 'gaji-switch' })
+    const group = this.contentEl.createDiv({ cls: 'gaji-switch', attr: { role: 'tablist' } })
     const modes: [LayoutMode, string, string][] = [
       ['map', t.switchMap, t.layoutMap],
       ['tree', t.switchTree, t.layoutTree],
       ['trunk', t.switchTrunk, t.layoutTrunk],
     ]
     for (const [mode, label, title] of modes) {
-      const button = group.createEl('button', { cls: 'gaji-switch-item', text: label, attr: { 'aria-label': title } })
+      const button = group.createEl('button', { cls: 'gaji-switch-item', text: label, attr: { role: 'tab', 'aria-label': title } })
       button.addEventListener('click', () => {
         this.setLayout(mode)
         this.map?.focus()
@@ -138,7 +138,7 @@ class GajiView extends TextFileView {
 
   private markLayout() {
     const current = this.map?.layout
-    for (const [mode, button] of this.layoutButtons) button.setAttribute('aria-pressed', String(mode === current))
+    for (const [mode, button] of this.layoutButtons) button.setAttribute('aria-selected', String(mode === current))
   }
 
   clear() {}

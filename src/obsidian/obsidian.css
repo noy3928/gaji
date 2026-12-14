@@ -32,45 +32,53 @@
   --gj-highlight: color-mix(in srgb, #f2c94c 38%, transparent);
 }
 
-/* Map / tree / stem switch in the bottom-right corner, in the macOS app's tones. */
-.gaji-switch {
+/*
+ * Map / tree / stem tabs in the bottom-right corner: one quiet track, the chosen tab
+ * a step darker. Placed above Obsidian's floating status bar, and written with enough
+ * weight to win over Obsidian's own button styles (background, shadow).
+ */
+.gaji-view .gaji-switch {
   position: absolute;
   right: 16px;
-  bottom: 16px;
+  bottom: 44px;
   z-index: 5;
   display: flex;
-  gap: 2px;
-  padding: 2px;
+  gap: 0;
+  padding: 3px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--text-normal) 6%, transparent);
+  background: color-mix(in srgb, var(--text-normal) 6%, var(--background-primary));
 }
 
-.gaji-switch-item {
-  min-width: 44px;
+.gaji-view .gaji-switch button.gaji-switch-item {
+  min-width: 46px;
   height: 24px;
   margin: 0;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   box-shadow: none;
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
+  line-height: 24px;
   cursor: default;
-  transition: transform 100ms ease-out, background-color 120ms ease-out;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
-.gaji-switch-item:hover {
-  background: color-mix(in srgb, var(--text-normal) 10%, transparent);
+.gaji-view .gaji-switch button.gaji-switch-item:hover {
+  background: transparent;
+  box-shadow: none;
   color: var(--text-normal);
 }
 
-.gaji-switch-item[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--text-normal) 12%, transparent);
+.gaji-view .gaji-switch button.gaji-switch-item[aria-selected='true'] {
+  background: color-mix(in srgb, var(--text-normal) 13%, var(--background-primary));
   color: var(--text-normal);
 }
 
-.gaji-switch-item:active {
-  transform: scale(0.95);
+.gaji-view .gaji-switch button.gaji-switch-item:focus-visible {
+  outline: 2px solid var(--text-faint);
+  outline-offset: 1px;
+  box-shadow: none;
 }
