@@ -29,6 +29,8 @@ const ICON = 'network'
 
 class GajiView extends TextFileView {
   private map: MindMapView | null = null
+  /** The map / tree / stem switch in the bottom-right corner. */
+  private layoutButtons = new Map<LayoutMode, HTMLButtonElement>()
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -98,18 +100,45 @@ class GajiView extends TextFileView {
         onChange: (next) => {
           this.data = next
           this.requestSave()
+          // Undo can switch the layout back, so the switch follows every change.
+          this.markLayout()
         },
         onOpenLink: (link, newTab) => {
           if (link.kind === 'url') window.open(link.target)
           else void this.app.workspace.openLinkText(link.target, this.file?.path ?? '', newTab ? 'tab' : false)
         },
       })
+      this.buildSwitch()
       return
     }
     // Our own save coming back from disk must not reset the map (and its undo history).
     const unchanged = !clear && this.map.getMarkdown() === data
     this.data = data
     if (!unchanged) this.map.setMarkdown(data, title)
+    this.markLayout()
+  }
+
+  private buildSwitch() {
+    const group = this.contentEl.createDiv({ cls: 'gaji-switch' })
+    const modes: [LayoutMode, string, string][] = [
+      ['map', t.switchMap, t.layoutMap],
+      ['tree', t.switchTree, t.layoutTree],
+      ['trunk', t.switchTrunk, t.layoutTrunk],
+    ]
+    for (const [mode, label, title] of modes) {
+      const button = group.createEl('button', { cls: 'gaji-switch-item', text: label, attr: { 'aria-label': title } })
+      button.addEventListener('click', () => {
+        this.setLayout(mode)
+        this.map?.focus()
+      })
+      this.layoutButtons.set(mode, button)
+    }
+    this.markLayout()
+  }
+
+  private markLayout() {
+    const current = this.map?.layout
+    for (const [mode, button] of this.layoutButtons) button.setAttribute('aria-pressed', String(mode === current))
   }
 
   clear() {}
@@ -117,6 +146,7 @@ class GajiView extends TextFileView {
   /** Lays the note out as a mind map, logic tree or vertical stem; saved in its properties. */
   setLayout(mode: LayoutMode) {
     this.map?.setLayout(mode)
+    this.markLayout()
   }
 }
 

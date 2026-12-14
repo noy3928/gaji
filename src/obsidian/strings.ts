@@ -40,6 +40,9 @@ const en = {
   layoutMap: 'Lay out as mind map',
   layoutTree: 'Lay out as logic tree',
   layoutTrunk: 'Lay out as vertical stem',
+  switchMap: 'Map',
+  switchTree: 'Tree',
+  switchTrunk: 'Stem',
 }
 
 const ko: typeof en = {
@@ -82,6 +85,9 @@ const ko: typeof en = {
   layoutMap: '마인드맵으로 배치',
   layoutTree: '로직트리로 배치',
   layoutTrunk: '세로 줄기로 배치',
+  switchMap: '맵',
+  switchTree: '트리',
+  switchTrunk: '줄기',
 }
 
 /** Interface text in Obsidian's language: Korean when Obsidian is set to Korean, English otherwise. */

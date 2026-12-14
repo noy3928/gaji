@@ -31,3 +31,46 @@
   --gj-danger: var(--text-error);
   --gj-highlight: color-mix(in srgb, #f2c94c 38%, transparent);
 }
+
+/* Map / tree / stem switch in the bottom-right corner, in the macOS app's tones. */
+.gaji-switch {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 5;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-normal) 6%, transparent);
+}
+
+.gaji-switch-item {
+  min-width: 44px;
+  height: 24px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: default;
+  transition: transform 100ms ease-out, background-color 120ms ease-out;
+}
+
+.gaji-switch-item:hover {
+  background: color-mix(in srgb, var(--text-normal) 10%, transparent);
+  color: var(--text-normal);
+}
+
+.gaji-switch-item[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--text-normal) 12%, transparent);
+  color: var(--text-normal);
+}
+
+.gaji-switch-item:active {
+  transform: scale(0.95);
+}
