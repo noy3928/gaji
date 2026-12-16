@@ -76,6 +76,7 @@ class GajiView extends TextFileView {
         strings: t,
         // Right-click and two-finger click open Obsidian's own menu.
         onNodeMenu: showMenu,
+        notify: (message) => new Notice(message, 2000),
         // "Show this note here": read the note a link points at, resolved as Obsidian resolves links.
         loadNote: async (target) => {
           const dest = this.app.metadataCache.getFirstLinkpathDest(target.split('#')[0], this.file?.path ?? '')
@@ -319,10 +320,15 @@ export default class GajiPlugin extends Plugin {
   private async showAsMap(leaf: WorkspaceLeaf) {
     const file = leaf.view instanceof MarkdownView ? leaf.view.file : null
     if (!file) return
+    // Asked for the mind map, so it is the mind map, even for a mandalart note. That note
+    // stops being one (the mirror of "Open as mandalart" adding it), so it opens as a map from now on.
+    if (isMandalart(await this.app.vault.read(file))) {
+      await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+        delete fm.mandalart
+      })
+    }
     this.asMarkdown.delete(leaf)
-    // A mandalart note opens as its grid; any other note as a mind map.
-    const type = isMandalart(await this.app.vault.cachedRead(file)) ? MANDALART : VIEW
-    await leaf.setViewState({ type, state: { file: file.path }, active: true })
+    await leaf.setViewState({ type: VIEW, state: { file: file.path }, active: true })
   }
 
 

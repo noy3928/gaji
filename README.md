@@ -35,6 +35,7 @@ Notes that have `mindmap: true` in their properties open as a mind map automatic
 | `Option+↑` / `Option+↓` | Reorder among siblings |
 | `Backspace` / `Delete` | Delete the node and its branch |
 | `Cmd+/` | Collapse or expand |
+| `Cmd+Shift+C` | Copy with its path: the way down from the centre to the selected nodes, and what is under them, as a Markdown list |
 | `Cmd+L` | Add a checkbox or tick it (`Cmd+Shift+L`: remove the checkbox) |
 | `Cmd+Enter` | Follow the first link in the node |
 | `Cmd+J` | Write a comment on the node |
@@ -49,6 +50,7 @@ On Windows and Linux, use `Ctrl` for `Cmd` and `Alt` for `Option`.
 - **Double-click** a node to edit it.
 - Select **+** at the edge of a node to add a child.
 - **Drag** a node onto another node to move it there, with its whole branch.
+- **Select several**: Shift-click nodes to add or remove them, Shift-drag on empty space to select every node the rectangle touches, or press Shift with the arrow keys (`Cmd+A` selects all). Delete, `Cmd+L`, `Cmd+Shift+L`, `Cmd+Shift+H`, `Cmd+/` and the right-click menu then act on all of them, dragging one moves them together onto another node, and `Cmd+C` copies their branches as a Markdown list. `Esc` or a plain click lets go.
 - **Drag** a main branch to the empty space left or right of the centre to move it to that side. Gaji keeps the sides you choose.
 - Select the number badge on a collapsed node, or **Option-click** a node, to collapse or expand it.
 - **Scroll** with two fingers to pan, **pinch** to zoom.

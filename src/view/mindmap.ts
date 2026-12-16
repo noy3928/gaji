@@ -5,6 +5,7 @@ import { hasInline, parseInline, type Inline } from '../core/inline'
 import { parseLinks, type Link } from '../core/links'
 import { findRefs, randomBlockId, resolveRef, toggleRef, type Ref } from '../core/refs'
 import { parseMarkdown, toMarkdown } from '../core/markdown'
+import { flow, inOrder, outline, tops } from '../core/selection'
 import {
   countDescendants,
   createNode,
@@ -43,6 +44,10 @@ export interface MindMapStrings {
   menuConnect: string
   menuTask: string
   menuDelete: string
+  /** Copies the selection with the path from the centre down to it. */
+  menuCopyFlow: string
+  /** Told after a copy, when the host shows messages. */
+  copiedFlow: string
   /** Showing a linked note's branches under its link ("이어 보기"). */
   menuEmbed: string
   menuUnembed: string
@@ -94,6 +99,8 @@ const DEFAULT_STRINGS: MindMapStrings = {
   menuConnect: '다른 노드와 잇기',
   menuTask: '할 일로 바꾸기',
   menuDelete: '지우기',
+  menuCopyFlow: '흐름째 복사',
+  copiedFlow: '흐름을 복사했습니다',
   menuEmbed: '이 노트 이어 보기',
   menuUnembed: '이어 보기 닫기',
   menuOpenNote: '노트 열기',
@@ -111,6 +118,8 @@ export interface MindMapOptions {
   strings?: Partial<MindMapStrings>
   /** Draws the node menu with the host's own UI. Without it the map draws its own. */
   onNodeMenu?: (items: MenuItem[], event: MouseEvent) => void
+  /** Shows a short message, such as "copied". Without it the map stays quiet. */
+  notify?: (message: string) => void
   /** Notes to offer while typing `[[query`. Links to this map's sections (`[[#`) are offered by the map itself. */
   suggestLinks?: (query: string) => LinkSuggestion[] | Promise<LinkSuggestion[]>
   /** Fetches the note a link points at, to show its branches under the link. */
@@ -175,14 +184,18 @@ type Gesture =
       drop: string | null
       /** Set when the press landed on a link: a click follows it, a drag still drags. */
       link: Link | null
+      /** Pressed on a node of a multi-selection: a drag moves them all, a click selects just this one. */
+      group: boolean
     }
+  /** ⇧-drag on empty canvas: a rectangle that selects every node it touches. */
+  | { kind: 'marquee'; pointerId: number; x0: number; y0: number; base: Set<string>; hits: Set<string>; box: HTMLDivElement }
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 /** One quiet hue per first-level branch: same lightness and chroma, only the hue turns. */
 const BRANCH_HUES = [28, 75, 150, 215, 262, 305, 350]
 const branchColor = (branch: number) => `oklch(0.68 0.13 ${BRANCH_HUES[branch % BRANCH_HUES.length]})`
 const SHORTCUT_KEYS: Record<string, string> = {
-  KeyZ: 'z', KeyL: 'l', KeyK: 'k', KeyJ: 'j', KeyH: 'h', Slash: '/', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
+  KeyZ: 'z', KeyA: 'a', KeyC: 'c', KeyL: 'l', KeyK: 'k', KeyJ: 'j', KeyH: 'h', Slash: '/', Digit0: '0', Equal: '=', Minus: '-', Enter: 'enter', NumpadEnter: 'enter',
 }
 const MIN_SCALE = 0.25
 const MAX_SCALE = 2.5
@@ -199,6 +212,11 @@ export class MindMapView {
   private items = new Map<string, Item>()
   private placed = new Map<string, Placed>()
   private selectedId: string | null = null
+  /**
+   * Other nodes selected along with the selection (⇧-click, ⇧-drag, ⇧-arrows, ⌘A).
+   * The selection itself stays the one that has focus and can be typed into.
+   */
+  private picked = new Set<string>()
   /** Mind map, top-down logic tree or vertical stem. */
   private layoutMode: LayoutMode = 'map'
 
@@ -286,6 +304,7 @@ export class MindMapView {
     this.el.addEventListener('compositionstart', this.onCompositionStart)
     this.el.addEventListener('input', this.onInput)
     this.el.addEventListener('contextmenu', this.onContextMenu)
+    this.el.addEventListener('copy', this.onCopy)
     this.el.addEventListener('focusout', this.onFocusOut)
     // Typing near the edge must never scroll the canvas itself.
     this.el.addEventListener('scroll', () => this.el.scrollTo(0, 0))
@@ -585,6 +604,9 @@ export class MindMapView {
       if (!node.collapsed) node.children.forEach((c) => walk(c, depth + 1))
     }
     walk(this.root, 0)
+    // Nodes deleted or folded away drop out of a multi-selection.
+    for (const id of this.picked) if (!visible.has(id) || id === this.selectedId) this.picked.delete(id)
+    for (const [id, it] of this.items) it.el.classList.toggle('picked', this.picked.has(id))
 
     this.placed = layoutFor(this.layoutMode, this.root, (id) => this.items.get(id)!)
     const jump = immediate || !this.animated
@@ -1036,6 +1058,12 @@ export class MindMapView {
           return
         }
       }
+      if (e.shiftKey) {
+        // ⇧-click adds the node to the selection, or takes it out again.
+        this.lastPress = null
+        this.togglePick(id)
+        return
+      }
       if (target.closest('.gj-badge') || e.altKey) {
         this.select(id)
         this.toggleCollapse(id)
@@ -1057,9 +1085,12 @@ export class MindMapView {
       }
       const linkEl = id === this.selectedId ? null : target.closest<HTMLElement>('.gj-link')
       const link = linkEl ? ({ kind: linkEl.dataset.kind, target: linkEl.dataset.target } as Link) : null
-      if (!link) this.select(id)
-      if (link || id !== this.root.id) {
-        this.gesture = { kind: 'node', pointerId: e.pointerId, id, x0: e.clientX, y0: e.clientY, started: false, ids: [], drop: null, link }
+      // Pressing one of several selected nodes keeps them all, so they can be dragged together;
+      // letting go without dragging selects just that one.
+      const group = !link && this.picked.size > 0 && this.isSelected(id)
+      if (!link && !group) this.select(id)
+      if (link || group || id !== this.root.id) {
+        this.gesture = { kind: 'node', pointerId: e.pointerId, id, x0: e.clientX, y0: e.clientY, started: false, ids: [], drop: null, link, group }
         this.el.setPointerCapture(e.pointerId)
       }
       return
@@ -1068,6 +1099,17 @@ export class MindMapView {
     e.preventDefault()
     this.lastPress = null
     this.commitEdit()
+    if (e.shiftKey) {
+      // ⇧-drag on empty canvas draws a selection rectangle instead of moving the view.
+      const box = this.make('div')
+      box.className = 'gj-marquee'
+      this.el.append(box)
+      const base = new Set(this.picked)
+      if (this.selectedId) base.add(this.selectedId)
+      this.gesture = { kind: 'marquee', pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, base, hits: new Set(), box }
+      this.el.setPointerCapture(e.pointerId)
+      return
+    }
     this.grabView()
     this.gesture = { kind: 'pan', pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, vx0: this.vx.value, vy0: this.vy.value, moved: false }
     this.el.setPointerCapture(e.pointerId)
@@ -1096,6 +1138,11 @@ export class MindMapView {
       return
     }
 
+    if (g.kind === 'marquee') {
+      this.drawMarquee(g, e.clientX, e.clientY)
+      return
+    }
+
     if (g.kind === 'pan') {
       if (!g.moved && Math.hypot(dx, dy) < 3) return
       g.moved = true
@@ -1110,7 +1157,10 @@ export class MindMapView {
       if (g.id === this.root.id || this.isForeign(g.id) || Math.hypot(dx, dy) < DRAG_THRESHOLD) return
       g.started = true
       if (g.link) this.select(g.id)
-      g.ids = subtreeIds(findNode(this.root, g.id)!).filter((id) => this.items.has(id))
+      // A multi-selection travels together: every selected branch, with what is under it.
+      const moving = g.group ? this.movableTops().map((n) => n.id) : [g.id]
+      if (!moving.length) return
+      g.ids = moving.flatMap((id) => subtreeIds(findNode(this.root, id)!)).filter((id) => this.items.has(id))
       for (const id of g.ids) {
         const it = this.items.get(id)!
         it.held = true
@@ -1147,6 +1197,12 @@ export class MindMapView {
       return
     }
 
+    if (g.kind === 'marquee') {
+      g.box.remove()
+      this.finishMarquee(g)
+      return
+    }
+
     if (g.kind === 'pan') {
       this.el.classList.remove('panning')
       if (!g.moved) {
@@ -1167,6 +1223,7 @@ export class MindMapView {
 
     if (!g.started) {
       if (g.link && e.type === 'pointerup') this.followLink(g.link)
+      else if (g.group && e.type === 'pointerup') this.select(g.id)
       return
     }
     const s = this.vs.value
@@ -1192,13 +1249,21 @@ export class MindMapView {
       this.kick()
       return
     }
-    if (drop) {
+    if (drop && g.group) {
+      // Several branches dropped on a node: each moves under it, in outline order.
+      const moving = this.movableTops().map((n) => n.id)
+      this.mutate(() => {
+        const parent = findNode(this.root, drop)!
+        parent.collapsed = false
+        return moving.map((id) => moveNode(this.root, id, drop)).some(Boolean)
+      })
+    } else if (drop) {
       this.mutate(() => {
         const parent = findNode(this.root, drop)!
         parent.collapsed = false
         return moveNode(this.root, g.id, drop)
       })
-    } else {
+    } else if (!g.group) {
       this.reorder(g.id, this.toWorld(e.clientX, e.clientY))
     }
     this.kick()
@@ -1306,7 +1371,8 @@ export class MindMapView {
     if (e.timeStamp < this.skipMenuUntil) return
     if (this.mode === 'editing' && id === this.selectedId) this.commitEdit()
     this.closeMenu()
-    if (id !== this.selectedId) this.select(id)
+    // Right-clicking one of several selected nodes keeps them all: the menu acts on every one.
+    if (!this.isSelected(id)) this.select(id)
     const items = this.menuItems(id)
     if (this.opts.onNodeMenu) this.opts.onNodeMenu(items, e)
     else this.openMenu(items, e.clientX, e.clientY)
@@ -1316,6 +1382,16 @@ export class MindMapView {
     const node = findNode(this.root, id)
     if (!node) return []
     const t = this.strings
+    if (this.picked.size) {
+      // Several selected: only what makes sense for all of them, applied to every one.
+      const count = this.selectedIds().size
+      return [
+        { title: `${t.menuHighlight} · ${count}`, icon: 'highlighter', keys: '⇧⌘H', run: () => this.toggleHighlights() },
+        { title: `${t.menuTask} · ${count}`, icon: 'square-check', keys: '⌘L', run: () => this.toggleTasks() },
+        { title: `${t.menuCopyFlow} · ${count}`, icon: 'copy', keys: '⇧⌘C', run: () => this.copyFlow() },
+        { title: `${t.menuDelete} · ${count}`, icon: 'trash-2', keys: '⌫', danger: true, run: () => this.deleteSelected() },
+      ]
+    }
     const isRoot = node === this.root
     const items: MenuItem[] = []
     if (this.opts.loadNote && (node.embedded || this.embedTarget(node))) {
@@ -1337,6 +1413,7 @@ export class MindMapView {
       items.push({ title: t.menuConnect, icon: 'spline', keys: '⌘K', run: () => this.startLinking() })
       if (node.task === undefined && node.heading === undefined)
         items.push({ title: t.menuTask, icon: 'square-check', keys: '⌘L', run: () => this.toggleTask(id) })
+      items.push({ title: t.menuCopyFlow, icon: 'copy', keys: '⇧⌘C', run: () => this.copyFlow() })
       items.push({ title: t.menuDelete, icon: 'trash-2', keys: '⌫', danger: true, run: () => this.deleteSelected() })
     }
     return items
@@ -1617,7 +1694,9 @@ export class MindMapView {
 
   // ───────────────────────── selection & editing ─────────────────────────
 
-  private select(id: string | null) {
+  /** Selects one node. Any other selected nodes are let go, unless `keepPicked`. */
+  private select(id: string | null, keepPicked = false) {
+    if (!keepPicked) this.picked.clear()
     if (id !== this.selectedId) this.commitEdit()
     if (id && !findNode(this.root, id)) id = this.root.id
     if (this.selectedId && this.selectedId !== id) {
@@ -1671,6 +1750,11 @@ export class MindMapView {
   private beginEdit(caret: 'keep' | 'start' | 'end') {
     const it = this.selectedId ? this.items.get(this.selectedId) : null
     if (!it || this.mode === 'editing' || it.node.foreign !== undefined) return
+    // Typing is about one node: the others let go.
+    if (this.picked.size) {
+      this.picked.clear()
+      for (const other of this.items.values()) other.el.classList.remove('picked')
+    }
     if (!this.editIsNew) this.snapshot()
     this.editOriginal = it.node.text
     this.mode = 'editing'
@@ -1867,7 +1951,126 @@ export class MindMapView {
     this.insert(parent.id, before ? at : at + 1, side, findNode(this.root, id) ?? undefined)
   }
 
+  // ───────────────────────── several at once ─────────────────────────
+
+  private isSelected(id: string) {
+    return id === this.selectedId || this.picked.has(id)
+  }
+
+  /** Every selected id: the selection and the nodes picked along with it. */
+  private selectedIds() {
+    const ids = new Set(this.picked)
+    if (this.selectedId) ids.add(this.selectedId)
+    return ids
+  }
+
+  /** Selected nodes that can be moved or deleted: not the centre, not shown from another note. */
+  private movableTops() {
+    return tops(this.root, this.selectedIds()).filter((n) => n !== this.root && n.foreign === undefined)
+  }
+
+  /** Selected nodes that can be changed, in outline order. */
+  private editableSelection() {
+    return inOrder(this.root, this.selectedIds())
+      .map((id) => findNode(this.root, id)!)
+      .filter((n) => n && n.foreign === undefined)
+  }
+
+  /** ⇧-click: add a node to the selection, or take it out. */
+  private togglePick(id: string) {
+    if (id === this.selectedId) {
+      // Taking out the focused one hands the focus to the next selected node.
+      const next = inOrder(this.root, this.picked)[0]
+      if (!next) return
+      this.picked.delete(next)
+      this.select(next, true)
+      return
+    }
+    if (this.picked.has(id)) {
+      this.picked.delete(id)
+      this.sync()
+      return
+    }
+    if (this.selectedId) this.picked.add(this.selectedId)
+    this.select(id, true)
+  }
+
+  /** ⇧-arrow: the selection grows to the next node, which takes the focus. */
+  private extendSelection(key: string) {
+    if (!this.selectedId) return this.select(this.root.id)
+    const { next, expand } = this.neighbor(key)
+    if (!next) return
+    if (expand) this.toggleCollapse(expand)
+    this.picked.add(this.selectedId)
+    this.picked.delete(next)
+    this.select(next, true)
+    this.reveal(next)
+  }
+
+  /** ⌘A: every node on screen. */
+  private selectAll() {
+    if (!this.selectedId) this.select(this.root.id)
+    for (const id of this.placed.keys()) if (id !== this.selectedId) this.picked.add(id)
+    this.sync()
+  }
+
+  private clearPicked() {
+    if (!this.picked.size) return
+    this.picked.clear()
+    this.sync()
+  }
+
+  private drawMarquee(g: Extract<Gesture, { kind: 'marquee' }>, clientX: number, clientY: number) {
+    const rect = this.el.getBoundingClientRect()
+    const l = Math.min(g.x0, clientX), r = Math.max(g.x0, clientX)
+    const t = Math.min(g.y0, clientY), b = Math.max(g.y0, clientY)
+    g.box.style.transform = `translate(${l - rect.left}px, ${t - rect.top}px)`
+    g.box.style.width = `${r - l}px`
+    g.box.style.height = `${b - t}px`
+    // Every node the rectangle touches, compared in map coordinates.
+    const a = this.toWorld(l, t)
+    const z = this.toWorld(r, b)
+    g.hits.clear()
+    for (const [id, it] of this.items) {
+      if (it.leaving || it.node.foreign !== undefined) continue
+      const hit = it.x.value + it.w / 2 >= a.x && it.x.value - it.w / 2 <= z.x && it.y.value + it.h / 2 >= a.y && it.y.value - it.h / 2 <= z.y
+      if (hit) g.hits.add(id)
+      it.el.classList.toggle('picked', hit || g.base.has(id))
+    }
+  }
+
+  private finishMarquee(g: Extract<Gesture, { kind: 'marquee' }>) {
+    const all = new Set([...g.base, ...g.hits])
+    if (!all.size) return this.select(null)
+    const focus = this.selectedId && all.has(this.selectedId) ? this.selectedId : inOrder(this.root, all)[0]
+    all.delete(focus)
+    this.picked = all
+    this.select(focus, true)
+  }
+
+  /** ⌘C with several nodes selected: their branches as a Markdown list. */
+  private onCopy = (e: ClipboardEvent) => {
+    if (!this.picked.size || this.mode === 'editing' || !e.clipboardData) return
+    e.preventDefault()
+    e.clipboardData.setData('text/plain', outline(tops(this.root, this.selectedIds())))
+  }
+
+  /**
+   * ⇧⌘C: the selected nodes with the way down to them from the centre, as a Markdown
+   * list, so a thought keeps its context when pasted elsewhere.
+   */
+  private copyFlow() {
+    this.commitEdit()
+    const text = flow(this.root, this.selectedIds())
+    if (!text) return
+    void this.win.navigator.clipboard.writeText(text).then(
+      () => this.opts.notify?.(this.strings.copiedFlow),
+      (err) => console.error('copy failed', err),
+    )
+  }
+
   private deleteSelected() {
+    if (this.picked.size) return this.deleteMany()
     const id = this.selectedId
     if (!id || id === this.root.id || this.isForeign(id)) return
     const parent = findParent(this.root, id)!
@@ -1900,6 +2103,67 @@ export class MindMapView {
       if (remove) delete node.task
       else node.task = node.task === ' ' ? 'x' : ' '
     })
+  }
+
+  private deleteMany() {
+    const gone = this.movableTops()
+    if (!gone.length) return
+    // Land on the parent of the first deleted branch: it always survives.
+    const next = findParent(this.root, gone[0].id) ?? this.root
+    this.mutate(() => gone.forEach((n) => removeNode(this.root, n.id)))
+    this.selectedId = null
+    this.select(next.id)
+    this.reveal(next.id)
+  }
+
+  /**
+   * ⌘L on the selection. With several nodes: plain ones become to-dos first; once all
+   * are to-dos, they are all ticked, or all unticked when every one was done.
+   * With `remove` (⇧⌘L) they go back to plain branches.
+   */
+  private toggleTasks(remove = false) {
+    if (!this.picked.size) return this.selectedId ? this.toggleTask(this.selectedId, remove) : undefined
+    this.mutate(() => {
+      const nodes = this.editableSelection().filter((n) => n !== this.root && n.heading === undefined)
+      if (remove) {
+        const tasks = nodes.filter((n) => n.task !== undefined)
+        if (!tasks.length) return false
+        tasks.forEach((n) => delete n.task)
+        return
+      }
+      if (!nodes.length) return false
+      const plain = nodes.filter((n) => n.task === undefined)
+      if (plain.length) plain.forEach((n) => (n.task = ' '))
+      else {
+        const allDone = nodes.every(isDone)
+        nodes.forEach((n) => (n.task = allDone ? ' ' : 'x'))
+      }
+    })
+  }
+
+  /** ⇧⌘H on the selection: highlight them all, or clear them all when every one is lit. */
+  private toggleHighlights() {
+    if (!this.picked.size) return this.toggleNodeHighlight()
+    this.mutate(() => {
+      const nodes = this.editableSelection()
+      const lit = (n: MNode) => toggleHighlight(n.text).length < n.text.length
+      const turnOn = nodes.some((n) => !lit(n))
+      const change = nodes.filter((n) => lit(n) !== turnOn)
+      if (!change.length) return false
+      change.forEach((n) => (n.text = toggleHighlight(n.text)))
+    })
+  }
+
+  /** ⌘/ on the selection: fold them all, or unfold them all when every one is folded. */
+  private toggleCollapses() {
+    if (!this.picked.size) return this.selectedId ? this.toggleCollapse(this.selectedId) : undefined
+    const nodes = this.editableSelection().filter((n) => n !== this.root && n.children.length)
+    if (!nodes.length) return
+    this.commitEdit()
+    this.snapshot()
+    const fold = nodes.some((n) => !n.collapsed)
+    nodes.forEach((n) => (n.collapsed = fold))
+    this.sync()
   }
 
   private nudge(delta: number) {
@@ -2031,9 +2295,12 @@ export class MindMapView {
         e.preventDefault()
         this.commitEdit()
         this.writeComment()
+      } else if (mod && e.shiftKey && SHORTCUT_KEYS[e.code] === 'c') {
+        e.preventDefault()
+        this.copyFlow()
       } else if (mod && SHORTCUT_KEYS[e.code] === 'l') {
         e.preventDefault()
-        if (this.selectedId) this.toggleTask(this.selectedId, e.shiftKey)
+        this.toggleTasks(e.shiftKey)
       } else if (!mod && !e.altKey && !e.shiftKey && this.leavesLabel(e.key)) {
         // Up/Down leave the label from its first/last line; Left/Right from its first/last character.
         e.preventDefault()
@@ -2072,14 +2339,23 @@ export class MindMapView {
         e.preventDefault()
         return
       }
+      if (key === 'c') {
+        // Plain ⌘C stays a copy (several selected: their branches); with Shift it brings the path along.
+        if (e.shiftKey) {
+          e.preventDefault()
+          this.copyFlow()
+        }
+        return
+      }
       const action: Record<string, () => void> = {
         z: () => (e.shiftKey ? this.redo() : this.undo()),
-        l: () => this.selectedId && this.toggleTask(this.selectedId, e.shiftKey),
+        l: () => this.toggleTasks(e.shiftKey),
+        a: () => this.selectAll(),
         k: () => this.startLinking(),
         j: () => this.writeComment(),
         // Plain ⌘H stays the system's "hide"; with Shift it highlights.
-        h: () => e.shiftKey && this.toggleNodeHighlight(),
-        '/': () => this.selectedId && this.toggleCollapse(this.selectedId),
+        h: () => e.shiftKey && this.toggleHighlights(),
+        '/': () => this.toggleCollapses(),
         '0': () => this.fit(),
         '=': () => this.zoomBy(1.25),
         '+': () => this.zoomBy(1.25),
@@ -2110,12 +2386,14 @@ export class MindMapView {
       case 'ArrowDown':
         e.preventDefault()
         if (e.altKey) this.nudge(e.key === 'ArrowUp' ? -1 : 1)
+        else if (e.shiftKey) this.extendSelection(e.key)
         else this.navigate(e.key)
         break
       case 'ArrowLeft':
       case 'ArrowRight':
         e.preventDefault()
-        this.navigate(e.key)
+        if (e.shiftKey) this.extendSelection(e.key)
+        else this.navigate(e.key)
         break
       case ' ':
       case 'F2':
@@ -2124,6 +2402,7 @@ export class MindMapView {
         break
       case 'Escape':
         e.preventDefault()
+        this.clearPicked()
         break
     }
   }
