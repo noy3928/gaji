@@ -193,7 +193,9 @@
 }
 
 .gj-node.selected,
-.gj-node.selected:hover {
+.gj-node.selected:hover,
+.gj-node.picked,
+.gj-node.picked:hover {
   background: var(--gj-ink);
   color: var(--gj-on-ink);
 }
@@ -364,20 +366,24 @@
   text-decoration-color: var(--gj-ink-3);
 }
 
-.gj-node.selected .gj-check {
+.gj-node.selected .gj-check,
+.gj-node.picked .gj-check {
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--gj-on-ink) 55%, transparent);
 }
 
-.gj-node.selected[data-task='done'] .gj-check {
+.gj-node.selected[data-task='done'] .gj-check,
+.gj-node.picked[data-task='done'] .gj-check {
   box-shadow: none;
   background: color-mix(in srgb, var(--gj-on-ink) 70%, transparent);
 }
 
-.gj-node.selected[data-task='done'] .gj-check::after {
+.gj-node.selected[data-task='done'] .gj-check::after,
+.gj-node.picked[data-task='done'] .gj-check::after {
   background: var(--gj-ink);
 }
 
-.gj-node.selected[data-task='done'] .gj-label {
+.gj-node.selected[data-task='done'] .gj-label,
+.gj-node.picked[data-task='done'] .gj-label {
   color: color-mix(in srgb, var(--gj-on-ink) 70%, transparent);
   text-decoration-color: color-mix(in srgb, var(--gj-on-ink) 45%, transparent);
 }
@@ -408,7 +414,8 @@
   order: 2;
 }
 
-.gj-node.selected .gj-extra {
+.gj-node.selected .gj-extra,
+.gj-node.picked .gj-extra {
   background: color-mix(in srgb, var(--gj-on-ink) 18%, transparent);
   color: color-mix(in srgb, var(--gj-on-ink) 70%, transparent);
 }
@@ -446,7 +453,8 @@
   display: block;
 }
 
-.gj-node.selected .gj-badge {
+.gj-node.selected .gj-badge,
+.gj-node.picked .gj-badge {
   background: color-mix(in srgb, var(--gj-on-ink) 22%, transparent);
   color: var(--gj-on-ink);
 }
@@ -534,6 +542,18 @@
 .gj[data-layout='tree'] .gj-add::before {
   top: 2px;
   left: 4px;
+}
+
+/* ── several selected: ⇧-drag draws this rectangle over the map ── */
+
+.gj-marquee {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--gj-ink) 8%, transparent);
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

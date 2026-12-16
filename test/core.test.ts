@@ -686,3 +686,58 @@ describe('branches shown from another note', () => {
     expect(toMarkdown(root)).toBe('# 지도\n\n- [[ux]]\n- 내 가지 고침\n')
   })
 })
+
+describe('several selected', () => {
+  const tree = () => {
+    const r = createNode('r', [createNode('a', [createNode('a1'), createNode('a2')]), createNode('b'), createNode('c', [createNode('c1')])])
+    const [a, b, c] = r.children
+    return { r, a, b, c, a1: a.children[0], c1: c.children[0] }
+  }
+
+  it('lists selected ids in outline order', async () => {
+    const { inOrder } = await import('../src/core/selection')
+    const t = tree()
+    expect(inOrder(t.r, new Set([t.c1.id, t.a.id, t.b.id]))).toEqual([t.a.id, t.b.id, t.c1.id])
+  })
+
+  it('keeps only branches not inside another selected branch', async () => {
+    const { tops } = await import('../src/core/selection')
+    const t = tree()
+    expect(tops(t.r, new Set([t.a1.id, t.a.id, t.c1.id])).map((n) => n.text)).toEqual(['a', 'c1'])
+  })
+
+  it('copies branches as a Markdown list with what is under them', async () => {
+    const { outline, tops } = await import('../src/core/selection')
+    const t = tree()
+    t.b.task = 'x'
+    expect(outline(tops(t.r, new Set([t.a.id, t.b.id])))).toBe('- a\n\t- a1\n\t- a2\n- [x] b\n')
+  })
+})
+
+describe('copy with its path', () => {
+  const tree = () => {
+    const pick = createNode('(오 이거 좋다. 살펴봤던 클럽 모아서 추천) ^k3x9q2')
+    const back = createNode('관심이 식기 전에 돌아오게 제안한다', [pick])
+    const ways = createNode('아하모먼트로 가도록 돕는 네 가지 방법', [createNode('마찰을 줄인다'), back])
+    const apply = createNode('ox에서 어떻게 적용해볼 수 있을까', [createNode('보조 아하모먼트'), ways])
+    const r = createNode('아하모먼트찾기', [createNode('아하모먼트란 무엇인가'), apply])
+    return { r, apply, ways, back, pick }
+  }
+
+  it('copies the way down from the centre, then the node and what is under it', async () => {
+    const { flow } = await import('../src/core/selection')
+    const t = tree()
+    expect(flow(t.r, new Set([t.back.id]))).toBe(
+      '- 아하모먼트찾기\n\t- ox에서 어떻게 적용해볼 수 있을까\n\t\t- 아하모먼트로 가도록 돕는 네 가지 방법\n\t\t\t- 관심이 식기 전에 돌아오게 제안한다\n\t\t\t\t- (오 이거 좋다. 살펴봤던 클럽 모아서 추천)\n',
+    )
+  })
+
+  it('shares the common path between several selected nodes', async () => {
+    const { flow } = await import('../src/core/selection')
+    const t = tree()
+    const friction = t.ways.children[0]
+    expect(flow(t.r, new Set([friction.id, t.pick.id]))).toBe(
+      '- 아하모먼트찾기\n\t- ox에서 어떻게 적용해볼 수 있을까\n\t\t- 아하모먼트로 가도록 돕는 네 가지 방법\n\t\t\t- 마찰을 줄인다\n\t\t\t- 관심이 식기 전에 돌아오게 제안한다\n\t\t\t\t- (오 이거 좋다. 살펴봤던 클럽 모아서 추천)\n',
+    )
+  })
+})
